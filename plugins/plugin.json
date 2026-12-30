@@ -1,0 +1,22 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.github.HaydenHu.Space-Filling-Curve",
+  "name": "Space-Filling Curve",
+  "description": "Generate Hilbert, Moore and Peano space-filling curves on a PCB (square, circle, rectangle).",
+  "runtime": {
+    "type": "python",
+    "min_version": "3.9"
+  },
+  "actions": [
+    {
+      "identifier": "space_filling_curve",
+      "name": "Space-Filling Curve",
+      "description": "Create a space-filling curve on the PCB",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "space_filling_curve_action.py",
+      "icons-light": ["icons/icon_light_24.png", "icons/icon_light_48.png"],
+      "icons-dark": ["icons/icon_dark_24.png", "icons/icon_dark_48.png"]
+    }
+  ]
+}

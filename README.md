@@ -1,3 +1,27 @@
-# KiCAD plugin Space-Filling_Curve
+# KiCad plugin Space-Filling Curve (KiCad 11 IPC API)
+
 Hilbert, Moore, and Peano curves, and generate their circular and rectangular curves.
+
 ![image](https://github.com/user-attachments/assets/86f1116a-22f1-48a4-9f4d-fb928493fe0b)
+
+## Requirements
+
+- KiCad 11 (IPC API enabled: *Preferences → Plugins → Enable KiCad API*)
+- Python dependencies (`wxPython`, `protobuf`, `pynng`, `zstandard`) are installed automatically by KiCad into the plugin's own virtual environment on first launch. `kipy` is bundled with KiCad 11.
+
+## Installation
+
+Install via KiCad Plugin and Content Manager (PCM) from the release package, or copy the contents of `plugins/` into your KiCad 11 `3rdparty/plugins/com_github_haydenhu_space-filling_curve/` directory.
+
+## Features
+
+- Curve types: Hilbert, Moore, Peano
+- Outer contours: Square, Circle, Rectangle
+- Output: PCB Track or graphic Line, on a selectable PCB layer
+- All segments are created in one undo step and placed in a `Space-Filling Curve` group
+- Curve geometry is generated in a worker thread to keep the dialog responsive
+
+## Branches
+
+- `main`: KiCad 11 IPC API (`kipy`) plugin, PCM schema v2.
+- `backup-legacy`: the original KiCad 8/9 `pcbnew` SWIG action plugin, preserved unchanged.

@@ -1,0 +1,14 @@
+# KiCad installs these into the plugin's own venv on first launch.
+# pypi.org / files.pythonhosted.org are often slow or blocked in mainland China.
+--index-url https://pypi.tuna.tsinghua.edu.cn/simple
+--extra-index-url https://mirrors.aliyun.com/pypi/simple/
+
+# kipy itself is bundled by KiCad 11 and inherited via include-system-site-packages.
+# Only its transport dependencies are declared here. NEVER declare kicad-python
+# (PyPI 0.9.3 is broken: missing PageSettings).
+protobuf>=7.35.1
+pynng>=0.9.0
+zstandard>=0.20.0
+
+# KiCad 11 does NOT ship wxPython; cp314 wheels exist from 4.3+.
+wxPython>=4.3.0
