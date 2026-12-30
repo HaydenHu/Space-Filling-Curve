@@ -13,7 +13,7 @@ from kipy.proto.common.types import DocumentType, base_types_pb2
 
 NM_PER_MM = 1_000_000.0
 BATCH_SIZE = 500
-DEFAULT_IDENTIFIER = 'com.github.HaydenHu.Space-Filling-Curve'
+DEFAULT_IDENTIFIER = 'com.github.haydenhu.space-filling-curve'
 
 
 def _vec_nm(x_nm: int, y_nm: int) -> base_types_pb2.Vector2:

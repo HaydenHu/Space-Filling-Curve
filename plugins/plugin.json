@@ -1,6 +1,6 @@
 {
   "$schema": "https://go.kicad.org/api/schemas/v1",
-  "identifier": "com.github.HaydenHu.Space-Filling-Curve",
+  "identifier": "com.github.haydenhu.space-filling-curve",
   "name": "Space-Filling Curve",
   "description": "Generate Hilbert, Moore and Peano space-filling curves on a PCB (square, circle, rectangle).",
   "runtime": {
