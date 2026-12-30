@@ -24,4 +24,4 @@ Install via KiCad Plugin and Content Manager (PCM) from the release package, or 
 ## Branches
 
 - `main`: KiCad 11 IPC API (`kipy`) plugin, PCM schema v2.
-- `backup-legacy`: the original KiCad 8/9 `pcbnew` SWIG action plugin, preserved unchanged.
+- `backup/kicad10-swig`: the original KiCad 8/9 `pcbnew` SWIG action plugin, preserved unchanged.
