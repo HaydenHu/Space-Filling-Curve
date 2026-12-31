@@ -19,7 +19,7 @@ from space_filling_curve_i18n import t as _t
 
 NM_PER_MM = 1_000_000.0
 BATCH_SIZE = 500
-PLUGIN_VERSION = '1.8.2'
+PLUGIN_VERSION = '1.8.3'
 DEFAULT_IDENTIFIER = 'com.github.haydenhu.space-filling-curve'
 SELECTION_TYPES = (KiCadObjectType.KOT_PCB_SHAPE, KiCadObjectType.KOT_PCB_ZONE)
 

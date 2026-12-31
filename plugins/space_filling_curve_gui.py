@@ -23,7 +23,7 @@ _DEMO_POLYGONS = [[[
     (15 * _DEMO_MM, 15 * _DEMO_MM), (15 * _DEMO_MM, 40 * _DEMO_MM),
     (0, 40 * _DEMO_MM),
 ]]]
-_PREVIEW_PX = 140
+_PREVIEW_PX = 200
 
 
 def _find_icon() -> str | None:
@@ -212,10 +212,10 @@ class SpaceFillingCurveDialog(wx.Dialog):
 
         self.SetSizer(main_sizer)
         self.Fit()
-        self.SetMinSize(wx.Size(360, 520))
+        self.SetMinSize(wx.Size(400, 520))
         width, height = self.GetSize()
-        if width > 440:
-            self.SetSize(wx.Size(440, max(height, 520)))
+        if width > 500:
+            self.SetSize(wx.Size(500, max(height, 520)))
         self.Layout()
 
         self.order_spin.Bind(wx.EVT_TEXT, self.OnOrderChanged)
