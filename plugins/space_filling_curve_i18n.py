@@ -18,7 +18,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.order': 'Order:',
         'label.width': 'Width (mm):',
         'label.corner': 'Corner radius (mm):',
-        'label.spacing': 'Row spacing (mm):',
+        'label.spacing': 'Line gap (edge, mm):',
         'label.inset': 'Inset (mm):',
         'label.pad_spacing': 'Pad spacing (mm):',
         'label.size': 'Size (mm):',
@@ -28,8 +28,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.curve': 'Curve:',
         'label.layer': 'Layer:',
         'tooltip.corner': 'Fillet radius for every turn of the curve (0 = sharp corners).',
-        'tooltip.spacing': ('Spacing between adjacent serpentine rows of the '
-                            'custom shape (mm).'),
+        'tooltip.spacing': ('Edge-to-edge distance between adjacent traces of the '
+                            'custom shape (mm); centre pitch = gap + line width.'),
         'tooltip.inset': ('Clearance between the serpentine path and the outline / '
                           'cutouts (0 = none).'),
         'tooltip.pad_spacing': ('Distance between the start and end pads of the '
@@ -82,7 +82,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.order': '阶数：',
         'label.width': '线宽 (mm)：',
         'label.corner': '圆角半径 (mm)：',
-        'label.spacing': '走线间距 (mm)：',
+        'label.spacing': '线间距（临边 mm）：',
         'label.inset': '内缩距离 (mm)：',
         'label.pad_spacing': '端子间距 (mm)：',
         'label.size': '尺寸 (mm)：',
@@ -92,7 +92,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.curve': '输出：',
         'label.layer': '图层：',
         'tooltip.corner': '每个转角的圆角半径（0 表示直角）。',
-        'tooltip.spacing': '自定义形状中相邻两行蛇形走线的间距 (mm)。',
+        'tooltip.spacing': '自定义形状中相邻两条走线铜边到铜边的距离（线中心距 = 该间距 + 线宽）。',
         'tooltip.inset': '蛇形走线与轮廓／开孔之间的内缩距离（0 表示不内缩）。',
         'tooltip.pad_spacing': '蛇形走线起点与终点焊盘的间距（0 表示不强制成对端子）。',
         'tab.standard': '标准曲线',

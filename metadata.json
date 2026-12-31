@@ -1,8 +1,8 @@
 {
   "$schema": "https://go.kicad.org/pcm/schemas/v2",
   "name": "Space-Filling_Curve",
-  "description": "Generate space-filled curves, square, circle, and rectangular outer contours; a separate Custom Shape tab fills arbitrary board outlines with a continuous serpentine heating path using row spacing, inset and pad spacing.",
-  "description_full": "Hilbert, Moore, and Peano curves, and generate their circular and rectangular curves. A separate Custom Shape tab generates a continuous, self-intersection-free serpentine heating path inside arbitrary board outlines with configurable row spacing, inset clearance (default 0.5 mm), start/end pad spacing (default 2.5 mm), rounded corners and leads with the same inset clearance and a compact lead channel, live preview. KiCad 11 IPC API version.",
+  "description": "Generate space-filled curves, square, circle, and rectangular outer contours; a separate Custom Shape tab fills arbitrary board outlines with a continuous serpentine heating path using edge-to-edge line gap, inset and pad spacing.",
+  "description_full": "Hilbert, Moore, and Peano curves, and generate their circular and rectangular curves. A separate Custom Shape tab generates a continuous, self-intersection-free serpentine heating path inside arbitrary board outlines with configurable edge-to-edge line gap (centre pitch = gap + trace width), inset clearance (default 0.5 mm), start/end pad spacing (default 2.5 mm), rounded corners, compact inset-respecting leads and live width-aware preview. KiCad 11 IPC API version.",
   "identifier": "com.github.haydenhu.space-filling-curve",
   "type": "plugin",
   "author": {
@@ -31,7 +31,7 @@
   ],
   "versions": [
     {
-      "version": "1.7.2",
+      "version": "1.8.0",
       "status": "stable",
       "kicad_version": "11.0",
       "runtime": "ipc"

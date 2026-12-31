@@ -672,7 +672,9 @@ class SpaceFillingCurveMethods:
                          corner_radius_nm: int = 0,
                          inset_nm: int = 0,
                          pad_spacing_nm: int = 0,
-                         pitch_nm: int = 0) -> list[list[Point]]:
+                         pitch_nm: int = 0,
+                         line_gap_nm: int = 0,
+                         track_width_nm: int = 0) -> list[list[Point]]:
         """Serpentine (boustrophedon) heating path inside polygons.
 
         inset_nm:       clearance between the path and the outline / holes.
@@ -680,8 +682,13 @@ class SpaceFillingCurveMethods:
                         the bottom edge whose centres are this far apart.
                         Two parallel lead-in / lead-out tracks on the left
                         connect the terminals to the serpentine field.
-        pitch_nm:       desired row-to-row spacing of the serpentine; when > 0
-                        it overrides ``order`` (no power-of-two row count).
+        pitch_nm:       desired centre-to-centre row pitch; when > 0 it
+                        overrides ``order`` (no power-of-two row count).
+        line_gap_nm:    desired edge-to-edge gap between adjacent traces;
+                        when > 0 the centre pitch becomes
+                        ``line_gap_nm + track_width_nm``.
+        track_width_nm: trace width used with ``line_gap_nm`` and to keep
+                        parallel leads from overlapping.
         Rows are reserved up front and every connection is routed on an
         orthogonal grid where used nodes/edges cannot be reused, so the
         path never crosses, touches or overlaps itself.
@@ -692,35 +699,47 @@ class SpaceFillingCurveMethods:
         if width <= 0 or height <= 0 or not polygons:
             return []
         inset = int(max(0, inset_nm))
-        spacing = int(max(0, pitch_nm))
+        track_width = int(max(0, track_width_nm))
+        if line_gap_nm > 0:
+            # Edge-to-edge gap between adjacent traces -> centre pitch.
+            spacing = int(line_gap_nm) + track_width
+        else:
+            spacing = int(max(0, pitch_nm))
         spacing_pitch = spacing
         if spacing > 0:
-            usable = max(1.0, height - 2 * inset)
-            target = usable / spacing
-            if pad_spacing_nm > 0:
-                # Paired terminals start and end on the left, which needs
-                # an even row count; pick the closest even count.
-                base = int(round(target / 2.0)) * 2
-                best_n, best_err = None, None
-                for cand_n in (base - 2, base, base + 2):
-                    if 2 <= cand_n <= 128:
-                        err = abs(usable / cand_n - spacing)
-                        if best_err is None or err < best_err:
-                            best_n, best_err = cand_n, err
-                rows_n = best_n if best_n is not None else 2
+            # Keep the requested spacing exact: fit as many rows as possible
+            # and centre the row block, instead of stretching the pitch.
+            base_margin = inset
+            if base_margin <= 0:
+                base_margin = max(1, int(round(spacing * 0.06)))
+            usable = max(1.0, height - 2 * base_margin)
+            rows_n = int(math.floor(usable / spacing + 1e-9))
+            rows_n = max(2, min(128, rows_n))
+            if pad_spacing_nm > 0 and rows_n % 2 and rows_n > 2:
+                # Paired terminals start and end on the left (even rows).
+                rows_n -= 1
+            if rows_n * spacing <= usable + 1.0:
+                pitch = float(spacing)
+                extra = max(0.0, usable - rows_n * pitch)
+                margin = base_margin
+                top = min_y + margin + extra / 2.0
+                bottom = max_y - margin - extra / 2.0
             else:
-                rows_n = max(2, min(128, int(round(target))))
+                pitch = usable / rows_n
+                margin = base_margin
+                top = min_y + margin
+                bottom = max_y - margin
         else:
             rows_n = max(2, min(64, 2 ** max(1, int(order))))
-        pitch = (height - 2 * inset) / rows_n
-        margin = inset
-        if margin <= 0:
-            margin = max(1, int(round(pitch * 0.06)))
-        pitch = (height - 2 * margin) / rows_n
-        if pitch <= 0:
-            return []
-        top = min_y + margin
-        bottom = max_y - margin
+            pitch = (height - 2 * inset) / rows_n
+            margin = inset
+            if margin <= 0:
+                margin = max(1, int(round(pitch * 0.06)))
+            pitch = (height - 2 * margin) / rows_n
+            if pitch <= 0:
+                return []
+            top = min_y + margin
+            bottom = max_y - margin
         edges = cls._outline_edges(polygons)
         # Row strokes are pulled slightly further in than the requested
         # inset so connectors between rows keep room near corners.
@@ -793,8 +812,10 @@ class SpaceFillingCurveMethods:
                     # the field starts right after it with the same inset
                     # clearance so no wide empty strip remains.  The
                     # lead-out runs from the last row directly to the
-                    # second pad below it.
-                    gap = max(term_inset, 1.0)
+                    # second pad below it.  Guard against overlapping the
+                    # lead-in when traces are wide.
+                    min_edge_gap = max(100_000, margin // 2)
+                    gap = max(term_inset, track_width + min_edge_gap, 1.0)
                     x_start = int(round(cand + gap))
                     if x_start + min_field > limit_x:
                         break
@@ -1058,7 +1079,9 @@ class SpaceFillingCurveMethods:
                            clip_polygons_nm=None,
                            inset_nm: int = 0,
                            pad_spacing_nm: int = 0,
-                           pitch_nm: int = 0) -> list[list[Point]]:
+                           pitch_nm: int = 0,
+                           line_gap_nm: int = 0,
+                           track_width_nm: int = 0) -> list[list[Point]]:
         """Return one or more polylines (rounded nm coordinates).
 
         curve_type:       0=Hilbert, 1=Moore, 2=Peano
@@ -1071,8 +1094,11 @@ class SpaceFillingCurveMethods:
         inset_nm:         clearance from the outline for the serpentine path
         pad_spacing_nm:   distance between the two terminals (start / end)
                           of the serpentine path (0 = no paired terminals)
-        pitch_nm:         row-to-row spacing of the custom-shape serpentine;
-                          overrides ``order`` when > 0
+        pitch_nm:         centre-to-centre row pitch of the custom-shape
+                          serpentine; overrides ``order`` when > 0
+        line_gap_nm:      edge-to-edge gap between adjacent traces of the
+                          custom-shape serpentine; overrides ``pitch_nm``
+        track_width_nm:   trace width used with ``line_gap_nm``
         """
         if size_nm <= 0 or order < 1:
             return []
@@ -1092,7 +1118,9 @@ class SpaceFillingCurveMethods:
                                         corner_radius_nm,
                                         inset_nm=inset_nm,
                                         pad_spacing_nm=pad_spacing_nm,
-                                        pitch_nm=pitch_nm)
+                                        pitch_nm=pitch_nm,
+                                        line_gap_nm=line_gap_nm,
+                                        track_width_nm=track_width_nm)
         if curve_type == 0:
             raw = cls.hilbert_curve(0, 0, size_nm, 0, 0, size_nm, order)
         elif curve_type == 1:

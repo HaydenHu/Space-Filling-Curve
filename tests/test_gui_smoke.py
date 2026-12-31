@@ -269,6 +269,16 @@ class TestGuiSmoke(unittest.TestCase):
             dlg.OnCustomChanged(wx.CommandEvent(wx.wxEVT_TEXT))
             self.assertNotEqual(dlg._custom_preview_key, key)
             self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
+            # The line width participates in the edge-to-edge line gap
+            # and in the preview rendering.
+            self.assertAlmostEqual(
+                dlg._current_custom_params()['track_width_nm'], 1_000_000)
+            key = dlg._custom_preview_key
+            dlg.width_spin.SetValue(0.5)
+            dlg.OnWidthChanged(wx.CommandEvent(wx.wxEVT_TEXT))
+            self.assertAlmostEqual(
+                dlg._current_custom_params()['track_width_nm'], 500_000)
+            self.assertNotEqual(dlg._custom_preview_key, key)
 
             polygon = [[(0.0, 0.0), (40_000_000.0, 0.0),
                         (0.0, 40_000_000.0)]]

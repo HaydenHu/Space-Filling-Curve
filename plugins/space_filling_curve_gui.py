@@ -256,7 +256,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
         pass  # read at click time
 
     def OnWidthChanged(self, event):
-        pass
+        if (hasattr(self, 'notebook')
+                and self.notebook.GetSelection() == 1):
+            self.update_custom_preview()
 
     def OnSizeChanged(self, event):
         pass
@@ -311,8 +313,10 @@ class SpaceFillingCurveDialog(wx.Dialog):
             return (int(round(pad + (p[0] - min_x) * scale)),
                     int(round(size - pad - (p[1] - min_y) * scale)))
 
+        track_w = params.get('track_width_nm', 0) / NM_PER_MM
+        pen_w = max(1, int(round(track_w * scale)))
         outline_pen = wx.Pen(wx.Colour(220, 60, 60), 2)
-        path_pen = wx.Pen(wx.Colour(30, 70, 200), 2)
+        path_pen = wx.Pen(wx.Colour(30, 70, 200), pen_w)
         for polygon in polygons:
             for ring in polygon:
                 if len(ring) < 2:
@@ -328,7 +332,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
                 fit_bbox_nm=bbox, clip_polygons_nm=polygons,
                 inset_nm=params.get('inset_nm', 0),
                 pad_spacing_nm=params.get('pad_spacing_nm', 0),
-                pitch_nm=params.get('spacing_nm', 0))
+                line_gap_nm=params.get('spacing_nm', 0),
+                track_width_nm=params.get('track_width_nm', 0))
         except Exception:
             polylines = []
         dc.SetPen(path_pen)
@@ -341,7 +346,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
                     x, y = tf(pt)
                     dc.SetBrush(wx.Brush(colour))
                     dc.SetPen(wx.Pen(colour, 1))
-                    dc.DrawCircle(x, y, 3)
+                    dc.DrawCircle(x, y, max(3, (pen_w + 1) // 2 + 1))
                 dc.SetPen(path_pen)
         dc.SelectObject(wx.NullBitmap)
         return bmp
@@ -358,6 +363,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
             pad_spacing_nm=max(
                 0, int(round(
                     self.pad_spacing_spin.GetValue() * NM_PER_MM))),
+            track_width_nm=max(
+                0, int(round(self.width_spin.GetValue() * NM_PER_MM))),
         )
 
     def update_custom_preview(self, force: bool = False) -> None:
@@ -440,7 +447,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
                 clip_polygons_nm=region.get('polygons'),
                 inset_nm=params.get('inset_nm', 0),
                 pad_spacing_nm=params.get('pad_spacing_nm', 0),
-                pitch_nm=params.get('spacing_nm', 0))
+                line_gap_nm=params.get('spacing_nm', 0),
+                track_width_nm=params.get('track_width_nm', 0))
         return geom.SpaceFillingCurveMethods.generate_polylines(
             params.get('curve_type', 0), shape, region['size_nm'],
             region['height_nm'], params.get('order', 3),
@@ -477,6 +485,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
             pad_spacing_nm=max(
                 0, int(round(
                     self.pad_spacing_spin.GetValue() * NM_PER_MM))),
+            track_width_nm=max(
+                0, int(round(width_mm * NM_PER_MM))),
             kind=self.curve_combo.GetSelection(),
             layer=layers[layer_index][0],
         )
@@ -574,6 +584,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
                 inset_nm=max(0, int(round(inset_mm * NM_PER_MM))),
                 pad_spacing_nm=max(
                     0, int(round(pad_spacing_mm * NM_PER_MM))),
+                track_width_nm=max(
+                    0, int(round(width_mm * NM_PER_MM))),
                 width_mm=width_mm,
                 kind=kind,
                 layer=layer,

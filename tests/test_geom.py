@@ -408,7 +408,7 @@ class TestGeometry(unittest.TestCase):
         mm = 1_000_000
         size = 40 * mm
         rings = [[(0, 0), (size, 0), (size, size), (0, size)]]
-        for spacing_mm, expected_rows in ((3.0, 14), (2.0, 20)):
+        for spacing_mm, expected_rows in ((3.0, 12), (2.0, 18)):
             with self.subTest(spacing_mm=spacing_mm):
                 pl = self._assert_meander_clean(
                     rings, size, size, 1, inset_nm=500_000,
@@ -427,7 +427,7 @@ class TestGeometry(unittest.TestCase):
                     for y in (a[1],)
                     if mm < y < size - mm})
                 self.assertEqual(len(row_ys), expected_rows)
-                pitch_nm = (size - mm) / expected_rows
+                pitch_nm = int(spacing_mm * mm)
                 for y0, y1 in zip(row_ys, row_ys[1:]):
                     self.assertAlmostEqual(y1 - y0, pitch_nm, delta=1_000)
                 for a, b in zip(pl, pl[1:]):
@@ -484,6 +484,43 @@ class TestGeometry(unittest.TestCase):
         field_gap = row_starts[2.0] - lead_x
         self.assertGreaterEqual(field_gap, 500_000)
         self.assertLessEqual(field_gap, 1_200_000)
+
+
+    def test_meander_line_gap_is_edge_to_edge(self):
+        mm = 1_000_000
+        size = 40 * mm
+        rings = [[(0, 0), (size, 0), (size, size), (0, size)]]
+        for gap_mm, width_mm in ((2.0, 0.5), (1.5, 1.0), (2.5, 1.0)):
+            with self.subTest(gap=gap_mm, width=width_mm):
+                pls = G.generate_polylines(
+                    0, 3, size, size, 1,
+                    fit_bbox_nm=(0, 0, size, size),
+                    clip_polygons_nm=[rings],
+                    inset_nm=500_000, pad_spacing_nm=2_500_000,
+                    line_gap_nm=int(gap_mm * mm),
+                    track_width_nm=int(width_mm * mm))
+                self.assertEqual(len(pls), 1)
+                pl = pls[0]
+                segs = list(zip(pl, pl[1:]))
+                row_ys = sorted({
+                    a[1] for a, b in segs
+                    if a[1] == b[1] and abs(a[0] - b[0]) > 5 * mm})
+                self.assertGreaterEqual(len(row_ys), 4)
+                for y0, y1 in zip(row_ys, row_ys[1:]):
+                    centre = (y1 - y0) / mm
+                    self.assertAlmostEqual(centre, gap_mm + width_mm,
+                                           delta=0.02)
+                    self.assertAlmostEqual(centre - width_mm, gap_mm,
+                                           delta=0.02)
+                # Every segment remains clear of the outline and the
+                # terminal pad centres keep the requested spacing.
+                for a, b in segs:
+                    self.assertTrue(G.segment_inside(a, b, [rings]))
+                dx = pl[0][0] - pl[-1][0]
+                dy = pl[0][1] - pl[-1][1]
+                self.assertAlmostEqual(
+                    dx * dx + dy * dy, 2_500_000 ** 2,
+                    delta=2_500_000 ** 2 * 0.001)
 
 
 
