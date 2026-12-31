@@ -445,6 +445,7 @@ class TestGeometry(unittest.TestCase):
         edges = G._outline_edges([rings])
         leads = {}
         row_starts = {}
+        pls_pts = {}
         for spacing_mm in (2.0, 4.0):
             pls = G.generate_polylines(
                 0, 3, size, size, 1,
@@ -454,6 +455,7 @@ class TestGeometry(unittest.TestCase):
                 pitch_nm=int(spacing_mm * mm))
             self.assertEqual(len(pls), 1)
             pl = pls[0]
+            pls_pts[spacing_mm] = pl
             segs = list(zip(pl, pl[1:]))
 
             def seg_clear(a, b):
@@ -476,14 +478,15 @@ class TestGeometry(unittest.TestCase):
             row_starts[spacing_mm] = min(
                 min(s[0][0], s[1][0]) for s in row_segs
                 if s[0][1] > 4 * mm)
-        # The field starts right beside the lead-in column (compact
-        # channel, no wide empty strip) regardless of the row spacing.
-        self.assertEqual(row_starts[4.0], row_starts[2.0])
-        lead_x = min(s[0][0] for s in segs
-                     if s[0][0] == s[1][0] and abs(s[1][1] - s[0][1]) > 10 * mm)
-        field_gap = row_starts[2.0] - lead_x
-        self.assertGreaterEqual(field_gap, 500_000)
-        self.assertLessEqual(field_gap, 1_200_000)
+        # The lead channel is driven by the line spacing as well:
+        # field_start - lead_x equals the centre pitch (gap + width).
+        for spacing_mm in (2.0, 4.0):
+            lead_x = min(x for x, y in pls_pts[spacing_mm]
+                         if any(x2 == x and abs(y2 - y) > 10 * mm
+                                for x2, y2 in pls_pts[spacing_mm]))
+            self.assertAlmostEqual(
+                row_starts[spacing_mm] - lead_x,
+                int(spacing_mm * mm), delta=2_000)
 
 
     def test_meander_line_gap_is_edge_to_edge(self):
@@ -512,6 +515,14 @@ class TestGeometry(unittest.TestCase):
                                            delta=0.02)
                     self.assertAlmostEqual(centre - width_mm, gap_mm,
                                            delta=0.02)
+                # The lead channel edge gap also equals the line gap.
+                lead_x = min(a[0] for a, b in segs
+                             if a[0] == b[0]
+                             and abs(a[1] - b[1]) > 10 * mm)
+                row_left = min(min(a[0], b[0]) for a, b in segs
+                               if a[1] == b[1] and abs(a[0] - b[0]) > 5 * mm)
+                lead_edge_gap = (row_left - lead_x) / mm - width_mm
+                self.assertAlmostEqual(lead_edge_gap, gap_mm, delta=0.02)
                 # Every segment remains clear of the outline and the
                 # terminal pad centres keep the requested spacing.
                 for a, b in segs:

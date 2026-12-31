@@ -808,14 +808,17 @@ class SpaceFillingCurveMethods:
                 while tries < 80:
                     x1 = int(round(cand))
                     x2 = int(round(cand + spacing))
-                    # Only the lead-in column needs a full-height channel;
-                    # the field starts right after it with the same inset
-                    # clearance so no wide empty strip remains.  The
-                    # lead-out runs from the last row directly to the
-                    # second pad below it.  Guard against overlapping the
-                    # lead-in when traces are wide.
+                    # The lead channel between the lead-in column and
+                    # the field rows is driven by the line spacing too:
+                    # centre distance = line gap + trace width, so the
+                    # copper edge gap matches adjacent serpentine rows.
                     min_edge_gap = max(100_000, margin // 2)
-                    gap = max(term_inset, track_width + min_edge_gap, 1.0)
+                    if spacing_pitch > 0:
+                        gap = max(spacing_pitch,
+                                  track_width + min_edge_gap, 1.0)
+                    else:
+                        gap = max(term_inset,
+                                  track_width + min_edge_gap, 1.0)
                     x_start = int(round(cand + gap))
                     if x_start + min_field > limit_x:
                         break

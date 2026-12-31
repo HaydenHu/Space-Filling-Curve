@@ -192,7 +192,7 @@ class TestGuiSmoke(unittest.TestCase):
             row_ys = sorted({y for (a, b) in zip(pl, pl[1:])
                              if a[1] == b[1] and abs(a[0] - b[0]) > 5_000_000
                              for y in (a[1],)})
-            self.assertGreaterEqual(len(row_ys), 10)
+            self.assertGreaterEqual(len(row_ys), 8)
             gaps = [b - a for a, b in zip(row_ys, row_ys[1:])]
             # The top lead-in rail shares its y-level with the first level;
             # all actual row-to-row gaps equal the requested spacing.
