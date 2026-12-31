@@ -162,7 +162,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
         content.Add(self.notebook, 1, wx.ALL | wx.EXPAND, 5)
         self.shape_bitmap = wx.StaticBitmap(
             self, bitmap=self._preview_bitmap(0, 0))
-        content.Add(self.shape_bitmap, 0, wx.ALL | wx.ALIGN_TOP, 5)
+        content.Add(self.shape_bitmap, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         main_sizer.Add(content, 1, wx.ALL | wx.EXPAND, 5)
 
         # ---- Common output options (compact two-column grid) ----

@@ -82,6 +82,10 @@ class TestGuiSmoke(unittest.TestCase):
             self.assertEqual(dlg.GetTitle(), f'Space-Filling Curve v{PLUGIN_VERSION}')
             self.assertFalse(hasattr(dlg, 'version_text'))
             self.assertEqual(dlg.notebook.GetPageCount(), 2)
+            nb = dlg.notebook.GetRect()
+            bm = dlg.shape_bitmap.GetRect()
+            self.assertLessEqual(
+                abs((nb.y + nb.height / 2) - (bm.y + bm.height / 2)), 6)
             self.assertEqual(dlg.notebook.GetPageText(0), 'Standard Curve')
             self.assertEqual(dlg.notebook.GetPageText(1), 'Custom Shape')
             self.assertEqual(dlg.layer_combo.GetCount(), 3)
