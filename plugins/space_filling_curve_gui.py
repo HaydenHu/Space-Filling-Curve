@@ -39,9 +39,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
         main_sizer = wx.BoxSizer(wx.VERTICAL)
         content = wx.BoxSizer(wx.HORIZONTAL)
 
-        gs = wx.FlexGridSizer(rows=8, cols=2, hgap=10, vgap=6)
+        gs = wx.FlexGridSizer(rows=9, cols=2, hgap=10, vgap=6)
         gs.AddGrowableCol(1)
-        for i in range(8):
+        for i in range(9):
             gs.AddGrowableRow(i)
 
         def _add_row(label, ctrl):
@@ -55,6 +55,12 @@ class SpaceFillingCurveDialog(wx.Dialog):
         self.width_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=100, initial=1.0, inc=0.1)
         _add_row('Width (mm):', self.width_spin)
+
+        self.corner_spin = wx.SpinCtrlDouble(
+            self, value='', min=0, max=100, initial=0.0, inc=0.1)
+        self.corner_spin.SetToolTip(
+            'Fillet radius for every turn of the curve (0 = sharp corners).')
+        _add_row('Corner radius (mm):', self.corner_spin)
 
         self.size_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=1000, initial=100.0, inc=1.0)
@@ -166,6 +172,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
             return
         order = self.order_spin.GetValue()
         width_mm = self.width_spin.GetValue()
+        corner_mm = self.corner_spin.GetValue()
         size_mm = self.size_spin.GetValue()
         height_mm = self.height_spin.GetValue()
         if size_mm <= 0 or width_mm <= 0:
@@ -186,6 +193,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
             size_nm=int(round(size_mm * NM_PER_MM)),
             height_nm=int(round(height_mm * NM_PER_MM)),
             order=order,
+            corner_radius_nm=max(0, int(round(corner_mm * NM_PER_MM))),
             kind=self.curve_combo.GetSelection(),
             layer=layer,
         )
@@ -199,7 +207,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
         try:
             points = geom.SpaceFillingCurveMethods.generate_points(
                 params['curve_type'], params['shape'],
-                params['size_nm'], params['height_nm'], params['order'])
+                params['size_nm'], params['height_nm'], params['order'],
+                corner_radius_nm=params['corner_radius_nm'])
             result = self.session.draw_curve(
                 points, params['width_mm'], params['kind'], params['layer'])
             wx.CallAfter(self._done, result, None)

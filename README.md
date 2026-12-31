@@ -17,6 +17,7 @@ Install via KiCad Plugin and Content Manager (PCM) from the release package, or 
 
 - Curve types: Hilbert, Moore, Peano
 - Outer contours: Square, Circle, Rectangle
+- Optional rounded corners: fillet every turn with a configurable radius in mm (`0` = sharp corners)
 - Output: PCB Track or graphic Line, on a selectable PCB layer
 - All segments are created in one undo step and placed in a `Space-Filling Curve` group
 - Curve geometry is generated in a worker thread to keep the dialog responsive

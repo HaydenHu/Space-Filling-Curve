@@ -171,11 +171,12 @@ class SpaceFillingCurveMethods:
     @classmethod
     def generate_points(cls, curve_type: int, shape: int,
                         size_nm: int, height_nm: int,
-                        order: int) -> list[Point]:
+                        order: int, corner_radius_nm: int = 0) -> list[Point]:
         """Return rounded nanometre coordinates for the requested curve.
 
-        curve_type: 0=Hilbert, 1=Moore, 2=Peano
-        shape:      0=Square, 1=Circle, 2=Rectangle
+        curve_type:       0=Hilbert, 1=Moore, 2=Peano
+        shape:            0=Square, 1=Circle, 2=Rectangle
+        corner_radius_nm: desired fillet radius at every turn (0 = sharp)
         """
         if size_nm <= 0 or order < 1:
             return []
@@ -196,7 +197,84 @@ class SpaceFillingCurveMethods:
 
         pts: list[Point] = [(int(round(x)), int(round(y))) for x, y in raw]
         # Remove zero-length segments produced by rounding / degenerate orders.
-        return cls.deduplicate(pts)
+        pts = cls.deduplicate(pts)
+        if corner_radius_nm and corner_radius_nm > 0:
+            pts = cls.deduplicate(cls.round_corners(pts, corner_radius_nm))
+        return pts
+
+    # ------------------------------------------------------------------
+    # Optional corner rounding (fillet every sharp turn of the polyline)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def round_corners(points: Sequence[Point], radius_nm: int,
+                      max_step_deg: float = 15.0) -> list[Point]:
+        """Replace every sharp turn of a polyline with a tangent arc.
+
+        radius_nm: desired fillet radius in nanometres (<= 0 disables).
+        The tangent length at each corner is clamped to half of each
+        adjacent segment so neighbouring fillets never overlap; arcs are
+        sampled with at most ``max_step_deg`` between points.
+        """
+        if radius_nm <= 0 or len(points) < 3:
+            return list(points)
+        max_step = math.radians(max(1.0, max_step_deg))
+        out: list[Point] = [points[0]]
+        for i in range(1, len(points) - 1):
+            ax, ay = points[i - 1]
+            bx, by = points[i]
+            cx, cy = points[i + 1]
+            ux, uy = float(ax - bx), float(ay - by)
+            vx, vy = float(cx - bx), float(cy - by)
+            lu = math.hypot(ux, uy)
+            lv = math.hypot(vx, vy)
+            if lu == 0.0 or lv == 0.0:
+                out.append((bx, by))
+                continue
+            ux /= lu
+            uy /= lu
+            vx /= lv
+            vy /= lv
+            cross = ux * vy - uy * vx
+            dot = max(-1.0, min(1.0, ux * vx + uy * vy))
+            phi = math.acos(dot)  # interior angle between the two rays
+            # Straight continuations and hairpins have nothing to round.
+            if abs(cross) < 1e-9 or phi < 1e-6 or phi > math.pi - 1e-6:
+                out.append((bx, by))
+                continue
+            half = phi / 2.0
+            tan_half = math.tan(half)
+            t = min(radius_nm / tan_half, 0.5 * lu, 0.5 * lv)
+            if t <= 1e-6:
+                out.append((bx, by))
+                continue
+            r = t * tan_half
+            # Arc centre lies on the interior bisector of the corner.
+            wx, wy = ux + vx, uy + vy
+            wl = math.hypot(wx, wy)
+            if wl < 1e-12:
+                out.append((bx, by))
+                continue
+            wx /= wl
+            wy /= wl
+            offset = r / math.sin(half)
+            ox, oy = bx + wx * offset, by + wy * offset
+            t1x, t1y = bx + ux * t, by + uy * t
+            t2x, t2y = bx + vx * t, by + vy * t
+            a1 = math.atan2(t1y - oy, t1x - ox)
+            a2 = math.atan2(t2y - oy, t2x - ox)
+            delta = (a2 - a1 + math.pi) % (2.0 * math.pi) - math.pi
+            if abs(delta) < 1e-9:
+                out.append((bx, by))
+                continue
+            steps = max(2, int(math.ceil(abs(delta) / max_step)))
+            out.append((int(round(t1x)), int(round(t1y))))
+            for k in range(1, steps):
+                ang = a1 + delta * k / steps
+                out.append((int(round(ox + r * math.cos(ang))),
+                            int(round(oy + r * math.sin(ang)))))
+            out.append((int(round(t2x)), int(round(t2y))))
+        out.append(points[-1])
+        return SpaceFillingCurveMethods.deduplicate(out)
 
     @staticmethod
     def deduplicate(points: Iterable[Point]) -> list[Point]:

@@ -1,6 +1,7 @@
 """Unit tests for pure curve geometry (no KiCad dependency)."""
 from __future__ import annotations
 
+import math
 import os
 import sys
 import unittest
@@ -41,6 +42,58 @@ class TestGeometry(unittest.TestCase):
         self.assertEqual(G.generate_points(0, 0, 0, 0, 3), [])
         self.assertEqual(G.generate_points(0, 0, 10_000, 10_000, 0), [])
         self.assertEqual(G.generate_points(9, 0, 10_000, 10_000, 3), [])
+
+    def test_round_corners_fillets_right_angle(self):
+        pts = [(0, 0), (10_000_000, 0), (10_000_000, 10_000_000)]
+        out = G.round_corners(pts, 2_000_000)
+        self.assertEqual(out[0], (0, 0))
+        self.assertEqual(out[-1], (10_000_000, 10_000_000))
+        # Tangency points sit one radius away from the corner on each leg.
+        self.assertIn((8_000_000, 0), out)
+        self.assertIn((10_000_000, 2_000_000), out)
+        centre = (8_000_000, 2_000_000)
+        arc = out[2:-2]
+        self.assertGreaterEqual(len(arc), 2)
+        for x, y in arc:
+            self.assertAlmostEqual(math.hypot(x - centre[0], y - centre[1]),
+                                   2_000_000, delta=2)
+            self.assertLessEqual(x, 10_000_000)
+            self.assertLessEqual(y, 2_000_000)
+
+    def test_round_corners_clamps_radius_to_segment(self):
+        pts = [(0, 0), (1_000_000, 0), (1_000_000, 10_000_000)]
+        out = G.round_corners(pts, 5_000_000)
+        # Tangent length is limited to half of the short (1 mm) segment.
+        self.assertIn((500_000, 0), out)
+        self.assertIn((1_000_000, 500_000), out)
+        self.assertEqual(out[0], (0, 0))
+        self.assertEqual(out[-1], (1_000_000, 10_000_000))
+        self.assertEqual(out, G.deduplicate(out))
+
+    def test_round_corners_keeps_straight_and_disabled(self):
+        straight = [(0, 0), (5_000_000, 0), (10_000_000, 0)]
+        self.assertEqual(G.round_corners(straight, 1_000_000), straight)
+        corner = [(0, 0), (10_000_000, 0), (10_000_000, 10_000_000)]
+        self.assertEqual(G.round_corners(corner, 0), corner)
+
+    def test_rounded_all_combinations(self):
+        for kind in range(3):
+            for shape in range(3):
+                base = G.generate_points(kind, shape, 100_000_000, 60_000_000, 3)
+                rounded = G.generate_points(
+                    kind, shape, 100_000_000, 60_000_000, 3,
+                    corner_radius_nm=2_000_000)
+                self.assertGreater(len(rounded), len(base), (kind, shape))
+                self.assertEqual(rounded, G.deduplicate(rounded))
+                self.assertEqual(rounded[0], base[0])
+                self.assertEqual(rounded[-1], base[-1])
+                xs = [p[0] for p in base]
+                ys = [p[1] for p in base]
+                for x, y in rounded:
+                    self.assertGreaterEqual(x, min(xs) - 2)
+                    self.assertLessEqual(x, max(xs) + 2)
+                    self.assertGreaterEqual(y, min(ys) - 2)
+                    self.assertLessEqual(y, max(ys) + 2)
 
 
 if __name__ == '__main__':

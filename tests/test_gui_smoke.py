@@ -33,6 +33,9 @@ class TestGuiSmoke(unittest.TestCase):
             self.assertEqual(dlg.layer_combo.GetCount(), 3)
             self.assertEqual(dlg.layer_combo.GetStringSelection(), 'F.Cu')
             self.assertFalse(dlg.height_spin.IsEnabled())
+            self.assertEqual(dlg.corner_spin.GetValue(), 0.0)
+            dlg.corner_spin.SetValue(0.5)
+            self.assertAlmostEqual(dlg.corner_spin.GetValue(), 0.5)
             self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
 
             dlg.shape_combo.SetSelection(2)
