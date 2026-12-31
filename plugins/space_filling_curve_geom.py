@@ -478,163 +478,566 @@ class SpaceFillingCurveMethods:
         return [(a, b) for a, b in merged
                 if cls.point_in_polygons((a + b) / 2.0, y, polygons)]
 
-    @classmethod
-    def _inside_bridge(cls, start: Point, end: Point, polygons, router):
-        """Points to append after ``start`` so the path reaches ``end``.
+    # ------------------------------------------------------------------
+    # Helpers for the inset, self-avoiding heating meander
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _outline_edges(polygons) -> list[tuple[float, float, float, float]]:
+        edges = []
+        for polygon in polygons:
+            for ring in polygon:
+                n = len(ring)
+                if n < 2:
+                    continue
+                for i in range(n):
+                    x0, y0 = ring[i]
+                    x1, y1 = ring[(i + 1) % n]
+                    edges.append((float(x0), float(y0), float(x1), float(y1)))
+        return edges
 
-        Prefers a straight segment, then an orthogonal L path (routing
-        around notches with one bend), then a grid route inside the region.
-        Returns ``None`` when no inside connection exists.
-        """
-        if start == end:
-            return []
-        if cls.segment_inside(start, end, polygons):
-            return [end]
-        for corner in ((end[0], start[1]), (start[0], end[1])):
-            if corner == start or corner == end:
+    @staticmethod
+    def _dist_to_edges(x: float, y: float, edges) -> float:
+        best = float('inf')
+        for x0, y0, x1, y1 in edges:
+            ex, ey = x1 - x0, y1 - y0
+            l2 = ex * ex + ey * ey
+            if l2 <= 0.0:
                 continue
-            if (cls.point_in_polygons(corner[0], corner[1], polygons)
-                    and cls.segment_inside(start, corner, polygons)
-                    and cls.segment_inside(corner, end, polygons)):
-                return [corner, end]
-        if router is None or not router.valid:
+            t = ((x - x0) * ex + (y - y0) * ey) / l2
+            if t < 0.0:
+                t = 0.0
+            elif t > 1.0:
+                t = 1.0
+            dx = x - (x0 + ex * t)
+            dy = y - (y0 + ey * t)
+            d2 = dx * dx + dy * dy
+            if d2 < best:
+                best = d2
+        return math.sqrt(best)
+
+    @classmethod
+    def _point_clear(cls, x: float, y: float, polygons, edges,
+                     inset: float) -> bool:
+        if not cls.point_in_polygons(x, y, polygons):
+            return False
+        if inset <= 0:
+            return True
+        return cls._dist_to_edges(x, y, edges) >= inset - 5_000.0
+
+    @classmethod
+    def _segment_clear(cls, p0, p1, polygons, edges, inset: float) -> bool:
+        """True when the segment is inside and >= inset from the outline."""
+        if not cls.segment_inside(p0, p1, polygons):
+            return False
+        if inset <= 0:
+            return True
+        ax, ay = float(p0[0]), float(p0[1])
+        bx, by = float(p1[0]), float(p1[1])
+        length = math.hypot(bx - ax, by - ay)
+        steps = max(1, min(48, int(math.ceil(
+            length / max(inset * 0.5, 1_000.0)))))
+        for k in range(1, steps + 1):
+            t = k / steps
+            if cls._dist_to_edges(ax + (bx - ax) * t,
+                                  ay + (by - ay) * t, edges) < inset - 5_000.0:
+                return False
+        return True
+
+    @classmethod
+    def _clear_subintervals(cls, a: float, b: float, y: float, polygons,
+                            edges, inset: float,
+                            step: float) -> list[tuple[float, float]]:
+        """Sub-intervals of [a, b] at height y that are >= inset inside."""
+        if b <= a:
+            return []
+        if inset <= 0:
+            return [(a, b)] if b - a > 1.0 else []
+
+        def ok(x):
+            return cls._point_clear(x, y, polygons, edges, inset)
+
+        n = int(math.ceil((b - a) / max(step, 1.0)))
+        n = max(2, min(320, n))
+        xs = [a + (b - a) * i / n for i in range(n + 1)]
+        flags = [ok(x) for x in xs]
+        runs: list[tuple[float, float]] = []
+        i = 0
+        while i <= n:
+            if not flags[i]:
+                i += 1
+                continue
+            j = i
+            while j < n and flags[j + 1]:
+                j += 1
+            if i == 0:
+                left = a
+            else:
+                lo, hi = xs[i - 1], xs[i]
+                for _ in range(18):
+                    mid = (lo + hi) * 0.5
+                    if ok(mid):
+                        hi = mid
+                    else:
+                        lo = mid
+                left = hi
+            if j == n:
+                right = b
+            else:
+                lo, hi = xs[j], xs[j + 1]
+                for _ in range(18):
+                    mid = (lo + hi) * 0.5
+                    if ok(mid):
+                        lo = mid
+                    else:
+                        hi = mid
+                right = lo
+            if right - left > 1.0:
+                runs.append((left, right))
+            i = j + 1
+        return runs
+
+    @classmethod
+    def _column_bottom(cls, x, polygons, edges, inset, bottom, top):
+        """Lowest y (largest value) on column x that is inside and clear."""
+        y = float(bottom)
+        span = float(bottom) - float(top)
+        if span <= 0:
             return None
-        return router.connect_points(start, end)
+        stepy = max(1_000.0, span / 400.0)
+        while y >= top - 1e-6:
+            if cls._point_clear(x, y, polygons, edges, inset):
+                return int(round(y))
+            y -= stepy
+        return None
+
+    @classmethod
+    def _column_clear(cls, x, y0, y1, polygons, edges, inset) -> bool:
+        lo, hi = (float(y0), float(y1)) if y0 <= y1 else (float(y1), float(y0))
+        span = hi - lo
+        n = int(math.ceil(span / max(inset * 0.5, 2_000.0)))
+        n = max(2, min(400, n))
+        for k in range(n + 1):
+            y = lo + span * k / n
+            if not cls._point_clear(x, y, polygons, edges, inset):
+                return False
+        return True
+
+    @staticmethod
+    def _segments_conflict(a, b, c, d) -> bool:
+        """True when segments ab and cd cross, touch or overlap.
+
+        Two segments sharing an endpoint are only in conflict when they
+        overlap (same direction, collinear); a perpendicular joint or a
+        straight continuation (opposite directions) is fine.
+        """
+        if a == b or c == d:
+            return False
+
+        def cross(o, p, q):
+            return ((p[0] - o[0]) * (q[1] - o[1])
+                    - (p[1] - o[1]) * (q[0] - o[0]))
+
+        def on_seg(o, p, q):
+            return (min(o[0], p[0]) <= q[0] <= max(o[0], p[0])
+                    and min(o[1], p[1]) <= q[1] <= max(o[1], p[1]))
+
+        shared = {a, b} & {c, d}
+        if shared:
+            if len(shared) == 2:
+                return True
+            s = next(iter(shared))
+            o1 = b if a == s else a
+            o2 = d if c == s else c
+            v1 = (o1[0] - s[0], o1[1] - s[1])
+            v2 = (o2[0] - s[0], o2[1] - s[1])
+            if v1[0] * v2[1] - v1[1] * v2[0] != 0:
+                return False
+            return (v1[0] * v2[0] + v1[1] * v2[1]) > 0
+        o1 = cross(a, b, c)
+        o2 = cross(a, b, d)
+        o3 = cross(c, d, a)
+        o4 = cross(c, d, b)
+        if o1 == 0 and on_seg(a, b, c):
+            return True
+        if o2 == 0 and on_seg(a, b, d):
+            return True
+        if o3 == 0 and on_seg(c, d, a):
+            return True
+        if o4 == 0 and on_seg(c, d, b):
+            return True
+        return ((o1 > 0) != (o2 > 0)) and ((o3 > 0) != (o4 > 0))
 
     @classmethod
     def generate_meander(cls, bbox_nm, order: int, polygons,
-                         corner_radius_nm: int = 0) -> list[list[Point]]:
-        """Continuous raster (boustrophedon) heating path inside polygons.
+                         corner_radius_nm: int = 0,
+                         inset_nm: int = 0,
+                         pad_spacing_nm: int = 0) -> list[list[Point]]:
+        """Serpentine (boustrophedon) heating path inside polygons.
 
-        Horizontal scan lines of equal pitch fill the custom shape.  Rows
-        are traversed strictly in serpentine order (left-to-right, then
-        right-to-left, ...), the intervals of one row in scan direction,
-        and consecutive strokes are joined only inside the outline: a
-        straight segment when it stays inside, otherwise an orthogonal
-        L path or a grid route around holes / notches.  Every interval is
-        visited exactly once and the result is one continuous polyline
-        whenever the region is connected.
+        inset_nm:       clearance between the path and the outline / holes.
+        pad_spacing_nm: when > 0 the path starts and ends at two terminals on
+                        the bottom edge whose centres are this far apart.
+                        Two parallel lead-in / lead-out tracks on the left
+                        connect the terminals to the serpentine field.
+        Rows are reserved up front and every connection is routed on an
+        orthogonal grid where used nodes/edges cannot be reused, so the
+        path never crosses, touches or overlaps itself.
         """
-        min_x, min_y, max_x, max_y = bbox_nm
+        min_x, min_y, max_x, max_y = (int(round(v)) for v in bbox_nm)
         width = float(max_x - min_x)
         height = float(max_y - min_y)
         if width <= 0 or height <= 0 or not polygons:
             return []
-        rows = max(2, min(64, 2 ** max(1, int(order))))
-        pitch = height / rows
-        inset = max(1.0, pitch * 0.06)
-
-        # One horizontal scan line per row band; pull interval ends slightly
-        # inwards so the path never rides on the outline itself.
-        row_strokes: list[tuple[float, list[tuple[float, float]]]] = []
-        for k in range(rows):
-            y = min_y + (k + 0.5) * pitch
-            intervals: list[tuple[float, float]] = []
-            for a, b in cls._scanline_intervals(y, polygons):
-                a2, b2 = a + inset, b - inset
-                if b2 - a2 <= inset:
-                    continue
-                if not (cls.point_in_polygons(a2, y, polygons)
-                        and cls.point_in_polygons(b2, y, polygons)):
-                    continue
-                intervals.append((a2, b2))
-            row_strokes.append((y, intervals))
-
-        # Serpentine order: alternate the scan direction from row to row and
-        # walk the intervals of a row in scan direction.
-        strokes: list[tuple[float, float, float]] = []
-        flip = False
-        for y, intervals in row_strokes:
-            if not intervals:
-                continue
-            if flip:
-                for a, b in reversed(intervals):
-                    strokes.append((y, b, a))
-            else:
-                for a, b in intervals:
-                    strokes.append((y, a, b))
-            flip = not flip
-        if not strokes:
+        rows_n = max(2, min(64, 2 ** max(1, int(order))))
+        inset = int(max(0, inset_nm))
+        pitch = (height - 2 * inset) / rows_n
+        margin = inset
+        if margin <= 0:
+            margin = max(1, int(round(pitch * 0.06)))
+        pitch = (height - 2 * margin) / rows_n
+        if pitch <= 0:
             return []
+        top = min_y + margin
+        bottom = max_y - margin
+        edges = cls._outline_edges(polygons)
+        # Row strokes are pulled slightly further in than the requested
+        # inset so connectors between rows keep room near corners.
+        row_inset = margin + max(100_000, margin // 2)
+        sample = max(2_000.0, min(margin * 0.5, pitch * 0.25, 400_000.0))
 
-        # Route along endpoint columns and the gap lines between rows so
-        # detours around holes stay orthogonal and do not overlap the
-        # horizontal heating strokes.
-        grid_x: set[int] = {int(round(min_x)), int(round(max_x))}
-        grid_y: set[int] = {int(round(min_y)), int(round(max_y))}
-        for k in range(rows + 1):
-            grid_y.add(int(round(min_y + k * pitch)))
-        for y, entry_x, exit_x in strokes:
-            grid_x.add(int(round(entry_x)))
-            grid_x.add(int(round(exit_x)))
-            grid_y.add(int(round(y)))
-        router = _PolygonGridRouter(polygons, bbox=bbox_nm, step=pitch,
-                                    strict=True,
-                                    x_coords=sorted(grid_x),
-                                    y_coords=sorted(grid_y))
+        # Row strokes: clearance-aware sub-intervals of each scan line.
+        raw_all: list[tuple[int, list[tuple[int, int]]]] = []
+        for k in range(rows_n):
+            y = top + (k + 0.5) * pitch
+            segs: list[tuple[int, int]] = []
+            for a, b in cls._scanline_intervals(y, polygons):
+                for la, rb in cls._clear_subintervals(
+                        a, b, y, polygons, edges, row_inset, sample):
+                    xa, xb = int(round(la)), int(round(rb))
+                    if xb - xa > 1:
+                        segs.append((xa, xb))
+            raw_all.append((int(round(y)), segs))
 
-        def _pt(px, py):
-            return (int(round(px)), int(round(py)))
+        min_len = max(int(round(pitch * 0.2)), margin, 1_000)
+        limit_x = max_x - margin
+        left_x = min_x + margin
 
-        pieces: list[list[Point]] = []
-        current: list[Point] = []
-        cur: Point | None = None
-        for y, entry_x, exit_x in strokes:
-            entry = _pt(entry_x, y)
-            exit_pt = _pt(exit_x, y)
-            if entry == exit_pt:
-                continue
-            if cur is not None and cur != entry:
-                bridge = cls._inside_bridge(cur, entry, polygons, router)
-                if bridge is None:
-                    if current:
-                        pieces.append(current)
-                    current = []
+        def filter_raw(raw, mode):
+            """Keep every interval ('all'), or one interval per row."""
+            if mode == 'all':
+                return raw
+            out = []
+            for y, segs in raw:
+                if len(segs) <= 1:
+                    out.append((y, segs))
+                    continue
+                pick = segs[0] if mode == 'left' else segs[-1]
+                if pick[1] - pick[0] > 1:
+                    out.append((y, [pick]))
+            return out
+
+        def build_rows(raw, x_start):
+            out = []
+            for y, segs in raw:
+                clipped = []
+                for a, b in segs:
+                    la = max(a, x_start)
+                    rb = min(b, limit_x)
+                    if rb - la >= min_len:
+                        clipped.append((la, rb))
+                if clipped:
+                    out.append((y, clipped))
+            return out
+
+        def run_attempt(raw_rows):
+            # Try to place two parallel terminals (pad spacing) on the
+            # bottom edge, left of the serpentine field.
+            spacing = int(max(0, pad_spacing_nm))
+            terminals = None
+            chosen_rows = None
+            if spacing > 0:
+                clearance = max(margin, 1.0)
+                min_field = max(pitch, 2 * margin, 1.0)
+                step_x = max(spacing * 0.5, margin, 1.0)
+                cand = float(left_x)
+                tries = 0
+                while tries < 80:
+                    if cand + spacing + clearance + min_field > limit_x:
+                        break
+                    x1 = int(round(cand))
+                    x2 = int(round(cand + spacing))
+                    x_start = int(round(cand + spacing + clearance))
+                    rows_try = build_rows(raw_rows, x_start)
+                    if len(rows_try) >= 2:
+                        y_top = rows_try[0][0]
+                        y_bot = rows_try[-1][0]
+                        y_end1 = cls._column_bottom(x1, polygons, edges,
+                                                    margin, bottom, top)
+                        y_end2 = cls._column_bottom(x2, polygons, edges,
+                                                    margin, bottom, top)
+                        if y_end1 is not None and y_end2 is not None:
+                            # Both pads must sit on one horizontal line so
+                            # their centre distance equals the spacing.
+                            y_end = min(y_end1, y_end2)
+                            if (cls._point_clear(x1, y_end, polygons, edges,
+                                                 margin)
+                                    and cls._column_clear(
+                                        x1, y_top, y_end, polygons, edges,
+                                        margin)
+                                    and cls._column_clear(
+                                        x2, y_bot, y_end, polygons, edges,
+                                        margin)):
+                                terminals = (x1, x2, x_start, y_end, y_end)
+                                chosen_rows = rows_try
+                                break
+                    cand += step_x
+                    tries += 1
+
+            if terminals is None:
+                chosen_rows = build_rows(raw_rows, left_x)
+            if not chosen_rows:
+                return None
+
+            def assemble(terms, rows_data):
+                grid_x: set[int] = {left_x, limit_x}
+                grid_y: set[int] = {int(round(top)), int(round(bottom))}
+                for k in range(rows_n + 1):
+                    grid_y.add(int(round(top + k * pitch)))
+                # A uniform half-pitch column grid guarantees stair-case
+                # channels along slanted boundaries and free columns in
+                # the lead band between the two terminals.
+                gx_step = max(1.0, pitch / 2.0)
+                ncol = int(math.ceil((limit_x - left_x) / gx_step))
+                for i in range(ncol + 1):
+                    grid_x.add(int(round(left_x + i * gx_step)))
+                for y, segs in rows_data:
+                    grid_y.add(y)
+                    for a, b in segs:
+                        grid_x.add(a)
+                        grid_x.add(b)
+                for polygon in polygons:
+                    for ring in polygon:
+                        for vx, vy in ring:
+                            grid_x.add(int(round(vx - margin)))
+                            grid_x.add(int(round(vx + margin)))
+                            grid_y.add(int(round(vy - margin)))
+                            grid_y.add(int(round(vy + margin)))
+                if terms is not None:
+                    grid_x.update((terms[0], terms[1], terms[2]))
+                    grid_y.update((terms[3], terms[4]))
+                grid = _MeanderGrid(polygons, sorted(grid_x), sorted(grid_y),
+                                    margin)
+                if not grid.valid:
+                    return None
+                # Reserve every row stroke before routing any connection.
+                for y, segs in rows_data:
+                    for a, b in segs:
+                        if (grid.has_point((a, y))
+                                and grid.has_point((b, y))):
+                            grid.occupy_segment((a, y), (b, y))
+
+                path: list[Point] = []
+                cur: Point | None = None
+                placed: list[tuple[Point, Point]] = []
+                for y, segs in rows_data:
+                    for a, b in segs:
+                        placed.append(((a, y), (b, y)))
+
+                def commit(p, q):
+                    if p == q:
+                        return
+                    if (p, q) in placed or (q, p) in placed:
+                        return
+                    placed.append((p, q))
+
+                def add(p):
+                    if not path:
+                        path.append(p)
+                        return
+                    prev = path[-1]
+                    if prev != p:
+                        commit(prev, p)
+                        path.append(p)
+
+                def try_straight(chain):
+                    """Use a straight (possibly slanted) connector when it
+                    stays clear of the outline and never touches the path."""
+                    pieces = []
+                    for k in range(len(chain) - 1):
+                        p, q = chain[k], chain[k + 1]
+                        if p == q:
+                            continue
+                        if not cls._segment_clear(p, q, polygons, edges,
+                                                  margin):
+                            return False
+                        pieces.append((p, q))
+                    for i, (p, q) in enumerate(pieces):
+                        for a, b in placed:
+                            if cls._segments_conflict(a, b, p, q):
+                                return False
+                        for j in range(i):
+                            pa, pb = pieces[j]
+                            if cls._segments_conflict(pa, pb, p, q):
+                                return False
+                    for p, q in pieces:
+                        placed.append((p, q))
+                    return True
+
+                def route_checked(p0, p1, blocked=None):
+                    route = grid.route(p0, p1, blocked)
+                    if route is None:
+                        return None
+                    for k in range(len(route) - 1):
+                        p, q = route[k], route[k + 1]
+                        for a, b in placed:
+                            if cls._segments_conflict(a, b, p, q):
+                                return None
+                    return route
+
+                y_top = rows_data[0][0]
+                y_bot = rows_data[-1][0]
+                if terms is not None:
+                    # Even row count: start at the left end of row 0 and
+                    # end at the left end of the last row.  Odd row count:
+                    # start at the right end of row 0 instead, so the path
+                    # still finishes on the left side next to the
+                    # terminals without dropping rows.
+                    start_dir = 1 if len(rows_data) % 2 == 0 else -1
                 else:
-                    current.extend(bridge)
-            if not current:
-                current = [entry]
-            elif current[-1] != entry:
-                current.append(entry)
-            current.append(exit_pt)
-            cur = exit_pt
-        if current:
-            pieces.append(current)
+                    start_dir = 1
+                if terms is not None:
+                    x1, x2, x_start, y_end1, y_end2 = terms
+                    first_y, first_segs = rows_data[0]
+                    first_x = (first_segs[0][0] if start_dir > 0
+                               else first_segs[-1][1])
+                    first_entry = (first_x, first_y)
+                    top_y = int(round(top))
+                    # Lead-in: up the outer column to the gap line above
+                    # the first row, across, then into the first row.
+                    rail = [(x1, y_end1), (x1, top_y),
+                            (first_entry[0], top_y), first_entry]
+                    if try_straight(rail):
+                        for p in rail:
+                            add(p)
+                        cur = first_entry
+                    else:
+                        i_top = grid.yj.get(y_top)
+                        blocked = set()
+                        if i_top is not None:
+                            for i, xv in enumerate(grid.xs):
+                                if xv < first_entry[0]:
+                                    blocked.add((i, i_top))
+                        route = route_checked((x1, y_end1), first_entry,
+                                              blocked)
+                        if route is None:
+                            return None
+                        for p in route:
+                            add(p)
+                        cur = first_entry
+                for idx, (y, segs) in enumerate(rows_data):
+                    direction = start_dir if idx % 2 == 0 else -start_dir
+                    ordered = segs if direction > 0 else list(reversed(segs))
+                    for a, b in ordered:
+                        if direction > 0:
+                            entry, exit_pt = (a, y), (b, y)
+                        else:
+                            entry, exit_pt = (b, y), (a, y)
+                        if cur is None:
+                            add(entry)
+                        elif cur != entry:
+                            if try_straight([cur, entry]):
+                                add(entry)
+                            else:
+                                route = route_checked(cur, entry)
+                                if route is None:
+                                    return None
+                                for p in route[1:]:
+                                    add(p)
+                        add(exit_pt)
+                        cur = exit_pt
+                if terms is not None:
+                    x2, y_end2 = terms[1], terms[4]
+                    end = (x2, y_end2)
+                    corner_pt = (x2, y_bot)
+                    if cur != end:
+                        if (cur != corner_pt
+                                and try_straight([cur, corner_pt, end])):
+                            add(end)
+                        else:
+                            route = route_checked(cur, end)
+                            if route is None:
+                                return None
+                            for p in route[1:]:
+                                add(p)
+                        cur = end
+                return path
 
-        result: list[list[Point]] = []
-        for pl in pieces:
-            pl = cls.deduplicate(pl)
-            if len(pl) < 2:
+            path = (assemble(terminals, chosen_rows)
+                    if terminals is not None else None)
+            if path is None:
+                chosen_rows = build_rows(raw_rows, left_x)
+                if not chosen_rows:
+                    return None
+                path = assemble(None, chosen_rows)
+            return path
+
+        def path_length(pl):
+            return sum(abs(b[0] - a[0]) + abs(b[1] - a[1])
+                       for a, b in zip(pl, pl[1:]))
+
+        path = None
+        best_len = -1
+        for mode in ('all', 'left', 'right'):
+            raw = filter_raw(raw_all, mode)
+            if not raw or not any(segs for _, segs in raw):
                 continue
-            if corner_radius_nm and corner_radius_nm > 0:
-                pl = cls.round_corners(pl, corner_radius_nm,
-                                       polygons=polygons)
-                pl = cls.deduplicate(pl)
-            if len(pl) >= 2:
-                result.append(pl)
-        return result
+            candidate = run_attempt(raw)
+            if not candidate:
+                continue
+            if mode == 'all':
+                path = candidate
+                break
+            length = path_length(candidate)
+            if length > best_len:
+                path = candidate
+                best_len = length
+        if not path:
+            return []
+        path = cls.deduplicate(path)
+        if len(path) < 2:
+            return []
+        if corner_radius_nm and corner_radius_nm > 0:
+            path = cls.round_corners(path, corner_radius_nm,
+                                     polygons=polygons)
+            path = cls.deduplicate(path)
+        return [path] if len(path) >= 2 else []
 
     @classmethod
     def generate_polylines(cls, curve_type: int, shape: int,
                            size_nm: int, height_nm: int,
                            order: int, corner_radius_nm: int = 0,
                            fit_bbox_nm: tuple[int, int, int, int] | None = None,
-                           clip_polygons_nm=None) -> list[list[Point]]:
+                           clip_polygons_nm=None,
+                           inset_nm: int = 0,
+                           pad_spacing_nm: int = 0) -> list[list[Point]]:
         """Return one or more polylines (rounded nm coordinates).
 
         curve_type:       0=Hilbert, 1=Moore, 2=Peano
         shape:            0=Square, 1=Circle, 2=Rectangle,
-                          3=Polygon (bounding box + clipping)
+                          3=Polygon (bounding box + custom shape)
         corner_radius_nm: desired fillet radius at every turn (0 = sharp)
         fit_bbox_nm:      optional (min_x, min_y, max_x, max_y) target region
         clip_polygons_nm: optional sequence of polygons ``[outer, holes...]``
                           that the curve is clipped to (used for Polygon)
+        inset_nm:         clearance from the outline for the serpentine path
+        pad_spacing_nm:   distance between the two terminals (start / end)
+                          of the serpentine path (0 = no paired terminals)
         """
         if size_nm <= 0 or order < 1:
             return []
         if clip_polygons_nm:
-            # Custom (Polygon) shape: raster/serpentine heating path, always
-            # one continuous polyline that stays inside the outline.
+            # Custom (Polygon) shape: serpentine heating path that stays
+            # inside the outline with the requested clearance.
             bbox = fit_bbox_nm
             if bbox is None:
                 xs = [p[0] for rings in clip_polygons_nm
@@ -645,7 +1048,9 @@ class SpaceFillingCurveMethods:
                     return []
                 bbox = (min(xs), min(ys), max(xs), max(ys))
             return cls.generate_meander(bbox, order, clip_polygons_nm,
-                                        corner_radius_nm)
+                                        corner_radius_nm,
+                                        inset_nm=inset_nm,
+                                        pad_spacing_nm=pad_spacing_nm)
         if curve_type == 0:
             raw = cls.hilbert_curve(0, 0, size_nm, 0, 0, size_nm, order)
         elif curve_type == 1:
@@ -1090,3 +1495,190 @@ class _PolygonGridRouter:
         if path is None:
             return [b]
         return path
+
+
+class _MeanderGrid:
+    """Orthogonal grid router for the serpentine heating path.
+
+    Every edge is checked to stay inside the outline with the configured
+    clearance.  Row strokes are marked occupied up front and routes may
+    never reuse an occupied node or edge (only the start / goal nodes may
+    be shared with a row), so the complete path never crosses or overlaps
+    itself.
+    """
+
+    def __init__(self, polygons, x_coords, y_coords, inset_nm=0):
+        self.polygons = polygons
+        self.xs = sorted(set(int(round(v)) for v in x_coords))
+        self.ys = sorted(set(int(round(v)) for v in y_coords))
+        self.xi = {v: i for i, v in enumerate(self.xs)}
+        self.yj = {v: j for j, v in enumerate(self.ys)}
+        self.inset = int(inset_nm)
+        self.edges = SpaceFillingCurveMethods._outline_edges(polygons)
+        self.used_nodes = set()
+        self.used_edges = set()
+        self._node_cache = {}
+        self._edge_cache = {}
+        self.valid = (len(self.xs) >= 2 and len(self.ys) >= 2
+                      and len(self.xs) * len(self.ys) <= 400_000)
+
+    def has_point(self, p):
+        return p[0] in self.xi and p[1] in self.yj
+
+    def idx(self, p):
+        return (self.xi[p[0]], self.yj[p[1]])
+
+    def point(self, i, j):
+        return (self.xs[i], self.ys[j])
+
+    @staticmethod
+    def _ekey(a, b):
+        return (a, b) if a <= b else (b, a)
+
+    def node_ok(self, i, j):
+        key = (i, j)
+        value = self._node_cache.get(key)
+        if value is None:
+            x, y = self.xs[i], self.ys[j]
+            value = (
+                SpaceFillingCurveMethods._point_strictly_inside(
+                    x, y, self.polygons)
+                and (self.inset <= 0 or
+                     SpaceFillingCurveMethods._dist_to_edges(
+                         x, y, self.edges) >= self.inset - 5_000.0))
+            self._node_cache[key] = value
+        return value
+
+    def edge_open(self, a, b):
+        key = self._ekey(a, b)
+        value = self._edge_cache.get(key)
+        if value is None:
+            value = SpaceFillingCurveMethods._segment_clear(
+                self.point(*a), self.point(*b), self.polygons,
+                self.edges, self.inset)
+            self._edge_cache[key] = value
+        return value
+
+    def occupy_segment(self, p0, p1):
+        """Mark a horizontal or vertical grid segment as already used."""
+        if not (self.has_point(p0) and self.has_point(p1)):
+            return
+        ia, ja = self.idx(p0)
+        ib, jb = self.idx(p1)
+        if ja == jb:
+            lo, hi = (ia, ib) if ia <= ib else (ib, ia)
+            for i in range(lo, hi + 1):
+                self.used_nodes.add((i, ja))
+            for i in range(lo, hi):
+                self.used_edges.add(self._ekey((i, ja), (i + 1, ja)))
+        elif ia == ib:
+            lo, hi = (ja, jb) if ja <= jb else (jb, ja)
+            for j in range(lo, hi + 1):
+                self.used_nodes.add((ia, j))
+            for j in range(lo, hi):
+                self.used_edges.add(self._ekey((ia, j), (ia, j + 1)))
+
+    def _straight_nodes(self, a, b):
+        if not (self.has_point(a) and self.has_point(b)):
+            return None
+        ia, ja = self.idx(a)
+        ib, jb = self.idx(b)
+        if ja == jb:
+            lo, hi = (ia, ib) if ia <= ib else (ib, ia)
+            return [self.point(i, ja) for i in range(lo, hi + 1)]
+        if ia == ib:
+            lo, hi = (ja, jb) if ja <= jb else (jb, ja)
+            return [self.point(ia, j) for j in range(lo, hi + 1)]
+        return None
+
+    def straight_allowed(self, a, b):
+        """True when an axis-aligned segment may be used as-is."""
+        pts = self._straight_nodes(a, b)
+        if pts is None:
+            return False
+        prev = None
+        last = len(pts) - 1
+        for k, p in enumerate(pts):
+            node = self.idx(p)
+            if 0 < k < last and node in self.used_nodes:
+                return False
+            if prev is not None:
+                if self._ekey(prev, node) in self.used_edges:
+                    return False
+                if not self.edge_open(prev, node):
+                    return False
+            prev = node
+        return True
+
+    def use_straight(self, a, b):
+        """Validate and mark an axis-aligned segment; False when blocked."""
+        if not self.straight_allowed(a, b):
+            return False
+        pts = self._straight_nodes(a, b)
+        prev = None
+        for p in pts:
+            node = self.idx(p)
+            if prev is not None:
+                self.used_edges.add(self._ekey(prev, node))
+            self.used_nodes.add(node)
+            prev = node
+        return True
+
+    def route(self, p0, p1, extra_blocked=None):
+        """Shortest orthogonal path p0 -> p1 avoiding used nodes/edges."""
+        if not self.valid or not (self.has_point(p0) and self.has_point(p1)):
+            return None
+        if p0 == p1:
+            return [p0]
+        start = self.idx(p0)
+        goal = self.idx(p1)
+        gx, gy = self.xs[goal[0]], self.ys[goal[1]]
+        dist = {start: 0.0}
+        prev = {}
+        heap = [(math.hypot(p0[0] - gx, p0[1] - gy), 0.0, start)]
+        reached = False
+        while heap:
+            _, g, node = heapq.heappop(heap)
+            if g > dist.get(node, float('inf')) + 1e-9:
+                continue
+            if node == goal:
+                reached = True
+                break
+            ni, nj = node
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nb = (ni + di, nj + dj)
+                if not (0 <= nb[0] < len(self.xs)
+                        and 0 <= nb[1] < len(self.ys)):
+                    continue
+                if nb != goal:
+                    if extra_blocked is not None and nb in extra_blocked:
+                        continue
+                    if nb in self.used_nodes:
+                        continue
+                    if not self.node_ok(nb[0], nb[1]):
+                        continue
+                if self._ekey(node, nb) in self.used_edges:
+                    continue
+                if not self.edge_open(node, nb):
+                    continue
+                w = (abs(self.xs[nb[0]] - self.xs[ni])
+                     + abs(self.ys[nb[1]] - self.ys[nj]))
+                ng = g + w
+                if ng < dist.get(nb, float('inf')) - 1e-9:
+                    dist[nb] = ng
+                    prev[nb] = node
+                    heapq.heappush(
+                        heap,
+                        (ng + math.hypot(self.xs[nb[0]] - gx,
+                                         self.ys[nb[1]] - gy), ng, nb))
+        if not reached:
+            return None
+        path = [goal]
+        while path[-1] != start:
+            path.append(prev[path[-1]])
+        path.reverse()
+        for k in range(len(path) - 1):
+            self.used_edges.add(self._ekey(path[k], path[k + 1]))
+        for node in path:
+            self.used_nodes.add(node)
+        return [self.point(i, j) for i, j in path]

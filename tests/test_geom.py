@@ -315,6 +315,95 @@ class TestGeometry(unittest.TestCase):
         for x, y in pl:
             self.assertFalse(x > nx and y < ny, (x, y))
 
+    def _assert_meander_clean(self, rings, width, height, order,
+                              inset_nm, spacing_nm, corner_nm=0):
+        mm = 1_000_000
+        polylines = G.generate_polylines(
+            0, 3, width, height, order,
+            corner_radius_nm=corner_nm,
+            fit_bbox_nm=(0, 0, width, height),
+            clip_polygons_nm=[rings],
+            inset_nm=inset_nm, pad_spacing_nm=spacing_nm)
+        self.assertEqual(len(polylines), 1)
+        pl = polylines[0]
+        edges = G._outline_edges([rings])
+        for p in pl:
+            self.assertTrue(G.point_in_polygons(p[0], p[1], [rings]), p)
+            self.assertGreaterEqual(
+                G._dist_to_edges(p[0], p[1], edges), inset_nm - 5_000, p)
+        for a, b in zip(pl, pl[1:]):
+            self.assertTrue(G.segment_inside(a, b, [rings]), (a, b))
+        segs = list(zip(pl, pl[1:]))
+        for i in range(len(segs)):
+            for j in range(i + 2, len(segs)):
+                self.assertFalse(
+                    G._segments_conflict(segs[i][0], segs[i][1],
+                                         segs[j][0], segs[j][1]),
+                    (order, i, j, segs[i], segs[j]))
+        if spacing_nm > 0:
+            dx = pl[0][0] - pl[-1][0]
+            dy = pl[0][1] - pl[-1][1]
+            self.assertAlmostEqual(dx * dx + dy * dy,
+                                   spacing_nm * spacing_nm,
+                                   delta=spacing_nm * spacing_nm * 0.001)
+        self.assertGreater(len(pl), 6)
+        self.assertEqual(pl, G.deduplicate(pl))
+        return pl
+
+    def test_meander_inset_and_pad_spacing_notch_l(self):
+        mm = 1_000_000
+        width, height = 40 * mm, 42 * mm
+        nx, ny = 24 * mm, 25 * mm
+        rings = [[(0, 0), (nx, 0), (nx, ny), (width, ny),
+                  (width, height), (0, height)]]
+        for order in (2, 3, 4, 5):
+            with self.subTest(order=order):
+                pl = self._assert_meander_clean(
+                    rings, width, height, order,
+                    inset_nm=500_000, spacing_nm=2_500_000)
+                for x, y in pl:
+                    self.assertFalse(x > nx and y < ny, (order, x, y))
+
+    def test_meander_custom_inset_and_rounded_corners(self):
+        mm = 1_000_000
+        rings = [[(0, 0), (40 * mm, 0), (40 * mm, 15 * mm),
+                  (15 * mm, 15 * mm), (15 * mm, 40 * mm), (0, 40 * mm)]]
+        self._assert_meander_clean(rings, 40 * mm, 40 * mm, 4,
+                                   inset_nm=1_000_000,
+                                   spacing_nm=2_500_000,
+                                   corner_nm=800_000)
+
+    def test_meander_inset_stays_clear_across_shapes(self):
+        mm = 1_000_000
+        shapes = {
+            'triangle': [[(0, 0), (40 * mm, 0), (0, 40 * mm)]],
+            'stairs': [[(0, 0), (40 * mm, 0), (40 * mm, 10 * mm),
+                        (30 * mm, 10 * mm), (30 * mm, 20 * mm),
+                        (20 * mm, 20 * mm), (20 * mm, 30 * mm),
+                        (10 * mm, 30 * mm), (10 * mm, 40 * mm),
+                        (0, 40 * mm)]],
+            'frame+hole': [
+                [(0, 0), (40 * mm, 0), (40 * mm, 40 * mm),
+                 (0, 40 * mm)],
+                [(15 * mm, 15 * mm), (25 * mm, 15 * mm),
+                 (25 * mm, 25 * mm), (15 * mm, 25 * mm)]],
+        }
+        for name, rings in shapes.items():
+            for order in (2, 3, 4):
+                with self.subTest(shape=name, order=order):
+                    self._assert_meander_clean(
+                        rings, 40 * mm, 40 * mm, order,
+                        inset_nm=500_000, spacing_nm=2_500_000)
+
+    def test_meander_without_pads_is_continuous(self):
+        mm = 1_000_000
+        rings = [[(0, 0), (24 * mm, 0), (24 * mm, 25 * mm),
+                  (40 * mm, 25 * mm), (40 * mm, 42 * mm), (0, 42 * mm)]]
+        pl = self._assert_meander_clean(
+            rings, 40 * mm, 42 * mm, 3, inset_nm=300_000, spacing_nm=0)
+        self.assertGreater(len(pl), 10)
+
+
 
 if __name__ == '__main__':
     unittest.main()

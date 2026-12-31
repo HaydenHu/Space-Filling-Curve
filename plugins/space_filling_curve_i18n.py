@@ -18,6 +18,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.order': 'Order:',
         'label.width': 'Width (mm):',
         'label.corner': 'Corner radius (mm):',
+        'label.inset': 'Inset (mm):',
+        'label.pad_spacing': 'Pad spacing (mm):',
         'label.size': 'Size (mm):',
         'label.height': 'Height (mm):',
         'label.shape': 'Shape:',
@@ -25,6 +27,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.curve': 'Curve:',
         'label.layer': 'Layer:',
         'tooltip.corner': 'Fillet radius for every turn of the curve (0 = sharp corners).',
+        'tooltip.inset': ('Clearance between the serpentine path and the outline / '
+                          'cutouts (0 = none).'),
+        'tooltip.pad_spacing': ('Distance between the start and end pads of the '
+                                'serpentine path (0 = no paired terminals).'),
         'tooltip.auto': ('Generate a curve fitted to the selected board outline or '
                          'shape on the PCB (Edge.Cuts lines, rectangle, circle, '
                          'polygon or zone).'),
@@ -51,6 +57,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'warn.size_width': 'Size and Width must be greater than 0.',
         'warn.width': 'Width must be greater than 0.',
         'warn.layer': 'Please select a PCB layer.',
+        'warn.inset_too_large': 'Inset must be smaller than half of the shape size.',
+        'warn.pad_spacing': 'Pad spacing cannot be negative.',
         'warn.polygon': ('Polygon shape requires a selected polygon. Select the '
                          'polygon and click From Selection, or choose Square/'
                          'Circle/Rectangle.'),
@@ -65,6 +73,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.order': '阶数：',
         'label.width': '线宽 (mm)：',
         'label.corner': '圆角半径 (mm)：',
+        'label.inset': '内缩距离 (mm)：',
+        'label.pad_spacing': '端子间距 (mm)：',
         'label.size': '尺寸 (mm)：',
         'label.height': '高度 (mm)：',
         'label.shape': '外形：',
@@ -72,6 +82,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'label.curve': '输出：',
         'label.layer': '图层：',
         'tooltip.corner': '每个转角的圆角半径（0 表示直角）。',
+        'tooltip.inset': '蛇形走线与轮廓／开孔之间的内缩距离（0 表示不内缩）。',
+        'tooltip.pad_spacing': '蛇形走线起点与终点焊盘的间距（0 表示不强制成对端子）。',
         'tooltip.auto': ('根据 PCB 中选中的板框或形状自动拟合生成曲线'
                          '（板框线、矩形、圆、多边形或铺铜区）。'),
         'button.from_selection': '从选区生成',
@@ -97,6 +109,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'warn.size_width': '尺寸和线宽必须大于 0。',
         'warn.width': '线宽必须大于 0。',
         'warn.layer': '请选择一个 PCB 图层。',
+        'warn.inset_too_large': '内缩距离必须小于外形尺寸的一半。',
+        'warn.pad_spacing': '端子间距不能为负数。',
         'warn.polygon': ('多边形外形需要先选中多边形。请选中多边形后点击“从选区生成”，'
                          '或改选方形／圆形／矩形。'),
         'error.no_selection': ('没有选中的板框或形状。请先在 PCB 编辑器中选中板框线'

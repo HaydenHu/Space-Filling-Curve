@@ -45,9 +45,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
         main_sizer = wx.BoxSizer(wx.VERTICAL)
         content = wx.BoxSizer(wx.HORIZONTAL)
 
-        gs = wx.FlexGridSizer(rows=9, cols=2, hgap=10, vgap=6)
+        gs = wx.FlexGridSizer(rows=11, cols=2, hgap=10, vgap=6)
         gs.AddGrowableCol(1)
-        for i in range(9):
+        for i in range(11):
             gs.AddGrowableRow(i)
 
         def _add_row(label, ctrl):
@@ -66,6 +66,18 @@ class SpaceFillingCurveDialog(wx.Dialog):
             self, value='', min=0, max=100, initial=0.0, inc=0.1)
         self.corner_spin.SetToolTip(t('tooltip.corner'))
         _add_row(t('label.corner'), self.corner_spin)
+
+        self.inset_spin = wx.SpinCtrlDouble(
+            self, value='', min=0, max=100, initial=0.5, inc=0.1)
+        self.inset_spin.SetToolTip(t('tooltip.inset'))
+        self.inset_spin.Enable(False)
+        _add_row(t('label.inset'), self.inset_spin)
+
+        self.pad_spacing_spin = wx.SpinCtrlDouble(
+            self, value='', min=0, max=200, initial=2.5, inc=0.1)
+        self.pad_spacing_spin.SetToolTip(t('tooltip.pad_spacing'))
+        self.pad_spacing_spin.Enable(False)
+        _add_row(t('label.pad_spacing'), self.pad_spacing_spin)
 
         self.size_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=1000, initial=100.0, inc=1.0)
@@ -131,7 +143,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
 
         self.SetSizer(main_sizer)
         self.Fit()
-        self.SetMinSize(wx.Size(460, 540))
+        self.SetMinSize(wx.Size(460, 600))
         self.Layout()
 
         self.order_spin.Bind(wx.EVT_TEXT, self.OnOrderChanged)
@@ -178,6 +190,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
         selection = self.shape_combo.GetSelection()
         self.set_curve_image(selection, self.type_combo.GetSelection())
         self.height_spin.Enable(selection in (2, 3))
+        self.inset_spin.Enable(selection == 3)
+        self.pad_spacing_spin.Enable(selection == 3)
         # Custom (Polygon) outlines use the continuous meander generator,
         # so the Hilbert / Moore / Peano choice does not apply there.
         self.type_combo.Enable(selection != 3)
@@ -221,6 +235,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
         self.size_spin.SetValue(min(size_mm, self.size_spin.GetMax()))
         self.height_spin.SetValue(min(height_value, self.height_spin.GetMax()))
         self.height_spin.Enable(shape in (2, 3))
+        self.inset_spin.Enable(shape == 3)
+        self.pad_spacing_spin.Enable(shape == 3)
         self.type_combo.Enable(shape != 3)
         self.set_curve_image(shape, self.type_combo.GetSelection())
         self._fit_bbox = tuple(region['bbox'])
@@ -236,7 +252,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
             region['height_nm'], params['order'],
             corner_radius_nm=params['corner_radius_nm'],
             fit_bbox_nm=region['bbox'],
-            clip_polygons_nm=region.get('polygons'))
+            clip_polygons_nm=region.get('polygons'),
+            inset_nm=params.get('inset_nm', 0),
+            pad_spacing_nm=params.get('pad_spacing_nm', 0))
 
     def OnAutoSelection(self, event):
         if self._busy:
@@ -258,6 +276,10 @@ class SpaceFillingCurveDialog(wx.Dialog):
             order=self.order_spin.GetValue(),
             corner_radius_nm=max(
                 0, int(round(self.corner_spin.GetValue() * NM_PER_MM))),
+            inset_nm=max(0, int(round(
+                self.inset_spin.GetValue() * NM_PER_MM))),
+            pad_spacing_nm=max(0, int(round(
+                self.pad_spacing_spin.GetValue() * NM_PER_MM))),
             kind=self.curve_combo.GetSelection(),
             layer=layers[layer_index][0],
         )
@@ -304,11 +326,22 @@ class SpaceFillingCurveDialog(wx.Dialog):
         corner_mm = self.corner_spin.GetValue()
         size_mm = self.size_spin.GetValue()
         height_mm = self.height_spin.GetValue()
+        inset_mm = self.inset_spin.GetValue()
+        pad_spacing_mm = self.pad_spacing_spin.GetValue()
         if size_mm <= 0 or width_mm <= 0:
             wx.MessageBox(t('warn.size_width'),
                           t('app.title'), wx.OK | wx.ICON_WARNING)
             return
         shape = self.shape_combo.GetSelection()
+        if pad_spacing_mm < 0:
+            wx.MessageBox(t('warn.pad_spacing'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
+            return
+        if shape == 3 and inset_mm * 2 >= min(
+                size_mm, height_mm if height_mm > 0 else size_mm):
+            wx.MessageBox(t('warn.inset_too_large'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
+            return
         if shape == 3 and not (self._fit_matches()
                                and self._fit_polygons is not None):
             wx.MessageBox(t('warn.polygon'),
@@ -336,6 +369,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
             height_nm=int(round(height_mm * NM_PER_MM)),
             order=order,
             corner_radius_nm=max(0, int(round(corner_mm * NM_PER_MM))),
+            inset_nm=max(0, int(round(inset_mm * NM_PER_MM))),
+            pad_spacing_nm=max(0, int(round(pad_spacing_mm * NM_PER_MM))),
             kind=self.curve_combo.GetSelection(),
             layer=layer,
             fit_bbox_nm=fit_bbox,
@@ -353,7 +388,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
                 params['size_nm'], params['height_nm'], params['order'],
                 corner_radius_nm=params['corner_radius_nm'],
                 fit_bbox_nm=params.get('fit_bbox_nm'),
-                clip_polygons_nm=params.get('clip_polygons_nm'))
+                clip_polygons_nm=params.get('clip_polygons_nm'),
+                inset_nm=params.get('inset_nm', 0),
+                pad_spacing_nm=params.get('pad_spacing_nm', 0))
             result = self.session.draw_curve(
                 points, params['width_mm'], params['kind'], params['layer'])
             wx.CallAfter(self._done, result, None)

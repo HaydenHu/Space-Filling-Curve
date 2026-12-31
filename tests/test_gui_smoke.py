@@ -25,6 +25,12 @@ def _flatten(points) -> list:
     return [p for pl in points for p in pl]
 
 
+def _dist_to_triangle_edge(x, y) -> float:
+    # Distance to the nearest edge of the triangle (0,0)-(40,0)-(0,40).
+    d = min(y, x, (40_000_000 - x - y) / (2 ** 0.5))
+    return d
+
+
 def _segment_count(points) -> int:
     if _is_flat_polyline(points):
         return len(points) - 1
@@ -78,6 +84,10 @@ class TestGuiSmoke(unittest.TestCase):
             self.assertEqual(dlg.layer_combo.GetCount(), 3)
             self.assertEqual(dlg.layer_combo.GetStringSelection(), 'F.Cu')
             self.assertFalse(dlg.height_spin.IsEnabled())
+            self.assertFalse(dlg.inset_spin.IsEnabled())
+            self.assertFalse(dlg.pad_spacing_spin.IsEnabled())
+            self.assertAlmostEqual(dlg.inset_spin.GetValue(), 0.5)
+            self.assertAlmostEqual(dlg.pad_spacing_spin.GetValue(), 2.5)
             self.assertEqual(dlg.corner_spin.GetValue(), 0.0)
             dlg.corner_spin.SetValue(0.5)
             self.assertAlmostEqual(dlg.corner_spin.GetValue(), 0.5)
@@ -94,6 +104,8 @@ class TestGuiSmoke(unittest.TestCase):
             dlg.shape_combo.SetSelection(3)
             dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
             self.assertTrue(dlg.height_spin.IsEnabled())
+            self.assertTrue(dlg.inset_spin.IsEnabled())
+            self.assertTrue(dlg.pad_spacing_spin.IsEnabled())
             self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
 
             dlg.type_combo.SetSelection(1)
@@ -103,6 +115,8 @@ class TestGuiSmoke(unittest.TestCase):
             dlg.shape_combo.SetSelection(0)
             dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
             self.assertFalse(dlg.height_spin.IsEnabled())
+            self.assertFalse(dlg.inset_spin.IsEnabled())
+            self.assertFalse(dlg.pad_spacing_spin.IsEnabled())
         finally:
             dlg.Destroy()
 
@@ -162,8 +176,23 @@ class TestGuiSmoke(unittest.TestCase):
                 'curve_type': 0, 'order': 4, 'corner_radius_nm': 0})
             self.assertEqual(len(polylines), 1)
             self.assertFalse(dlg.type_combo.IsEnabled())
+            self.assertTrue(dlg.inset_spin.IsEnabled())
+            self.assertTrue(dlg.pad_spacing_spin.IsEnabled())
             for x, y in polylines[0]:
                 self.assertLessEqual(x + y, 40_000_000 + 2)
+
+            polylines = dlg._region_points(region, {
+                'curve_type': 0, 'order': 3, 'corner_radius_nm': 0,
+                'inset_nm': 500_000, 'pad_spacing_nm': 2_500_000})
+            self.assertEqual(len(polylines), 1)
+            pl = polylines[0]
+            import math
+            self.assertAlmostEqual(
+                math.dist(pl[0], pl[-1]), 2_500_000, delta=10_000)
+            for x, y in pl:
+                self.assertGreaterEqual(
+                    _dist_to_triangle_edge(x, y), 499_000)
+                self.assertLessEqual(x + y, 40_000_000)
 
             dlg.size_spin.SetValue(30.0)
             self.assertFalse(dlg._fit_matches())
