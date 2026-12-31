@@ -80,43 +80,42 @@ class TestGuiSmoke(unittest.TestCase):
         dlg = SpaceFillingCurveDialog(None, FakeSession())
         try:
             self.assertEqual(dlg.GetTitle(), f'Space-Filling Curve v{PLUGIN_VERSION}')
-            self.assertEqual(dlg.version_text.GetLabel(), f'v{PLUGIN_VERSION}')
+            self.assertFalse(hasattr(dlg, 'version_text'))
+            self.assertEqual(dlg.notebook.GetPageCount(), 2)
+            self.assertEqual(dlg.notebook.GetPageText(0), 'Standard Curve')
+            self.assertEqual(dlg.notebook.GetPageText(1), 'Custom Shape')
             self.assertEqual(dlg.layer_combo.GetCount(), 3)
             self.assertEqual(dlg.layer_combo.GetStringSelection(), 'F.Cu')
             self.assertFalse(dlg.height_spin.IsEnabled())
-            self.assertFalse(dlg.inset_spin.IsEnabled())
-            self.assertFalse(dlg.pad_spacing_spin.IsEnabled())
+            self.assertAlmostEqual(dlg.spacing_spin.GetValue(), 2.0)
             self.assertAlmostEqual(dlg.inset_spin.GetValue(), 0.5)
             self.assertAlmostEqual(dlg.pad_spacing_spin.GetValue(), 2.5)
+            self.assertEqual(dlg.custom_corner_spin.GetValue(), 0.0)
             self.assertEqual(dlg.corner_spin.GetValue(), 0.0)
             dlg.corner_spin.SetValue(0.5)
             self.assertAlmostEqual(dlg.corner_spin.GetValue(), 0.5)
             self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
             self.assertTrue(dlg.auto_button.IsEnabled())
             self.assertIn('Selection', dlg.auto_button.GetLabel())
-            self.assertEqual(dlg.shape_combo.GetCount(), 4)
-            self.assertEqual(dlg.shape_combo.GetString(3), 'Polygon')
+            self.assertEqual(dlg.shape_combo.GetCount(), 3)
+            self.assertEqual(dlg.shape_combo.GetString(2), 'Rectangle')
 
             dlg.shape_combo.SetSelection(2)
             dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
             self.assertTrue(dlg.height_spin.IsEnabled())
-
-            dlg.shape_combo.SetSelection(3)
-            dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
-            self.assertTrue(dlg.height_spin.IsEnabled())
-            self.assertTrue(dlg.inset_spin.IsEnabled())
-            self.assertTrue(dlg.pad_spacing_spin.IsEnabled())
-            self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
-
-            dlg.type_combo.SetSelection(1)
-            dlg.OnTypeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
             self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
 
             dlg.shape_combo.SetSelection(0)
             dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
             self.assertFalse(dlg.height_spin.IsEnabled())
-            self.assertFalse(dlg.inset_spin.IsEnabled())
-            self.assertFalse(dlg.pad_spacing_spin.IsEnabled())
+
+            dlg.notebook.SetSelection(1)
+            self.assertEqual(dlg.notebook.GetSelection(), 1)
+            self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
+
+            dlg.type_combo.SetSelection(1)
+            dlg.OnTypeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
+            self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
         finally:
             dlg.Destroy()
 
@@ -164,26 +163,23 @@ class TestGuiSmoke(unittest.TestCase):
                 'polygons': [polygon],
             }
             dlg._apply_region(region)
-            self.assertEqual(dlg.shape_combo.GetSelection(), 3)
-            self.assertTrue(dlg.height_spin.IsEnabled())
-            self.assertEqual(dlg.shape_combo.GetStringSelection(), 'Polygon')
-            self.assertAlmostEqual(dlg.size_spin.GetValue(), 40.0, places=3)
-            self.assertAlmostEqual(dlg.height_spin.GetValue(), 40.0, places=3)
+            self.assertEqual(dlg.notebook.GetSelection(), 1)
             self.assertEqual(dlg._fit_polygons, [polygon])
             self.assertTrue(dlg._fit_matches())
+            self.assertTrue(dlg.inset_spin.IsEnabled())
+            self.assertTrue(dlg.pad_spacing_spin.IsEnabled())
 
             polylines = dlg._region_points(region, {
                 'curve_type': 0, 'order': 4, 'corner_radius_nm': 0})
             self.assertEqual(len(polylines), 1)
-            self.assertFalse(dlg.type_combo.IsEnabled())
-            self.assertTrue(dlg.inset_spin.IsEnabled())
-            self.assertTrue(dlg.pad_spacing_spin.IsEnabled())
             for x, y in polylines[0]:
                 self.assertLessEqual(x + y, 40_000_000 + 2)
 
+            # Custom tab uses row spacing (not order) and keeps pads/inset.
             polylines = dlg._region_points(region, {
-                'curve_type': 0, 'order': 3, 'corner_radius_nm': 0,
-                'inset_nm': 500_000, 'pad_spacing_nm': 2_500_000})
+                'curve_type': 0, 'order': 1, 'custom_corner_nm': 0,
+                'spacing_nm': 3_000_000, 'inset_nm': 500_000,
+                'pad_spacing_nm': 2_500_000})
             self.assertEqual(len(polylines), 1)
             pl = polylines[0]
             import math
@@ -193,9 +189,21 @@ class TestGuiSmoke(unittest.TestCase):
                 self.assertGreaterEqual(
                     _dist_to_triangle_edge(x, y), 499_000)
                 self.assertLessEqual(x + y, 40_000_000)
+            row_ys = sorted({y for (a, b) in zip(pl, pl[1:])
+                             if a[1] == b[1] and abs(a[0] - b[0]) > 5_000_000
+                             for y in (a[1],)})
+            self.assertGreaterEqual(len(row_ys), 10)
+            gaps = [b - a for a, b in zip(row_ys, row_ys[1:])]
+            # The top lead-in rail shares its y-level with the first level;
+            # all actual row-to-row gaps equal the requested spacing.
+            spaced = [g for g in gaps if abs(g - 3_000_000) <= 100_000]
+            self.assertGreaterEqual(len(spaced), len(gaps) - 1)
 
-            dlg.size_spin.SetValue(30.0)
+            # Switching away from the custom tab drops the fitted polygon.
+            dlg.notebook.SetSelection(0)
             self.assertFalse(dlg._fit_matches())
+            dlg.notebook.SetSelection(1)
+            self.assertTrue(dlg._fit_matches())
         finally:
             dlg.Destroy()
 
@@ -208,7 +216,8 @@ class TestGuiSmoke(unittest.TestCase):
             self.assertEqual(dlg.shape_combo.GetString(0), '方形')
             self.assertEqual(dlg.shape_combo.GetString(1), '圆形')
             self.assertEqual(dlg.shape_combo.GetString(2), '矩形')
-            self.assertEqual(dlg.shape_combo.GetString(3), '多边形')
+            self.assertEqual(dlg.notebook.GetPageText(0), '标准曲线')
+            self.assertEqual(dlg.notebook.GetPageText(1), '自定义形状')
             self.assertEqual(dlg.curve_combo.GetString(0), '走线')
             self.assertEqual(dlg.status_text.GetLabel(), '就绪')
         finally:
@@ -245,6 +254,36 @@ class TestGuiSmoke(unittest.TestCase):
             self.assertTrue(dlg.auto_button.IsEnabled())
         finally:
             dlg.Destroy()
+
+    def test_custom_preview_renders_demo_and_selection(self):
+        dlg = SpaceFillingCurveDialog(None, FakeSession())
+        try:
+            dlg.notebook.SetSelection(1)
+            dlg.OnPageChanged(wx.CommandEvent(wx.wxEVT_NOTEBOOK_PAGE_CHANGED))
+            self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
+            self.assertIsNotNone(dlg._custom_preview_key)
+            self.assertTrue(dlg._custom_polygons()[2])
+
+            key = dlg._custom_preview_key
+            dlg.spacing_spin.SetValue(3.0)
+            dlg.OnCustomChanged(wx.CommandEvent(wx.wxEVT_TEXT))
+            self.assertNotEqual(dlg._custom_preview_key, key)
+            self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
+
+            polygon = [[(0.0, 0.0), (40_000_000.0, 0.0),
+                        (0.0, 40_000_000.0)]]
+            dlg._apply_region({
+                'shape': 3, 'size_nm': 40_000_000, 'height_nm': 40_000_000,
+                'bbox': (0, 0, 40_000_000, 40_000_000),
+                'label': 'Polygon', 'polygons': [polygon]})
+            polygons, bbox, is_demo = dlg._custom_polygons()
+            self.assertFalse(is_demo)
+            self.assertEqual(bbox, (0, 0, 40_000_000, 40_000_000))
+            self.assertEqual(polygons, [polygon])
+            self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
+        finally:
+            dlg.Destroy()
+
 
 
 if __name__ == '__main__':

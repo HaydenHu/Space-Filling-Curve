@@ -404,6 +404,40 @@ class TestGeometry(unittest.TestCase):
         self.assertGreater(len(pl), 10)
 
 
+    def test_meander_row_spacing_parameter(self):
+        mm = 1_000_000
+        size = 40 * mm
+        rings = [[(0, 0), (size, 0), (size, size), (0, size)]]
+        for spacing_mm, expected_rows in ((3.0, 13), (2.0, 20)):
+            with self.subTest(spacing_mm=spacing_mm):
+                pl = self._assert_meander_clean(
+                    rings, size, size, 1, inset_nm=500_000,
+                    spacing_nm=2_500_000)
+                polylines = G.generate_polylines(
+                    0, 3, size, size, 1,
+                    fit_bbox_nm=(0, 0, size, size),
+                    clip_polygons_nm=[rings],
+                    inset_nm=500_000, pad_spacing_nm=2_500_000,
+                    pitch_nm=int(spacing_mm * mm))
+                self.assertEqual(len(polylines), 1)
+                pl = polylines[0]
+                row_ys = sorted({
+                    y for a, b in zip(pl, pl[1:])
+                    if a[1] == b[1] and abs(a[0] - b[0]) > 5 * mm
+                    for y in (a[1],)
+                    if mm < y < size - mm})
+                self.assertEqual(len(row_ys), expected_rows)
+                pitch_nm = (size - mm) / expected_rows
+                for y0, y1 in zip(row_ys, row_ys[1:]):
+                    self.assertAlmostEqual(y1 - y0, pitch_nm, delta=1_000)
+                for a, b in zip(pl, pl[1:]):
+                    self.assertTrue(G.segment_inside(a, b, [rings]))
+                dx = pl[0][0] - pl[-1][0]
+                dy = pl[0][1] - pl[-1][1]
+                self.assertAlmostEqual(
+                    dx * dx + dy * dy, 2_500_000 ** 2, delta=2_500_000 ** 2 * 0.001)
+
+
 
 if __name__ == '__main__':
     unittest.main()

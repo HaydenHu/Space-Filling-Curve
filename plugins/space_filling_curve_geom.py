@@ -671,7 +671,8 @@ class SpaceFillingCurveMethods:
     def generate_meander(cls, bbox_nm, order: int, polygons,
                          corner_radius_nm: int = 0,
                          inset_nm: int = 0,
-                         pad_spacing_nm: int = 0) -> list[list[Point]]:
+                         pad_spacing_nm: int = 0,
+                         pitch_nm: int = 0) -> list[list[Point]]:
         """Serpentine (boustrophedon) heating path inside polygons.
 
         inset_nm:       clearance between the path and the outline / holes.
@@ -679,6 +680,8 @@ class SpaceFillingCurveMethods:
                         the bottom edge whose centres are this far apart.
                         Two parallel lead-in / lead-out tracks on the left
                         connect the terminals to the serpentine field.
+        pitch_nm:       desired row-to-row spacing of the serpentine; when > 0
+                        it overrides ``order`` (no power-of-two row count).
         Rows are reserved up front and every connection is routed on an
         orthogonal grid where used nodes/edges cannot be reused, so the
         path never crosses, touches or overlaps itself.
@@ -688,8 +691,13 @@ class SpaceFillingCurveMethods:
         height = float(max_y - min_y)
         if width <= 0 or height <= 0 or not polygons:
             return []
-        rows_n = max(2, min(64, 2 ** max(1, int(order))))
         inset = int(max(0, inset_nm))
+        spacing = int(max(0, pitch_nm))
+        if spacing > 0:
+            usable = max(1.0, height - 2 * inset)
+            rows_n = max(2, min(128, int(round(usable / spacing))))
+        else:
+            rows_n = max(2, min(64, 2 ** max(1, int(order))))
         pitch = (height - 2 * inset) / rows_n
         margin = inset
         if margin <= 0:
@@ -1019,7 +1027,8 @@ class SpaceFillingCurveMethods:
                            fit_bbox_nm: tuple[int, int, int, int] | None = None,
                            clip_polygons_nm=None,
                            inset_nm: int = 0,
-                           pad_spacing_nm: int = 0) -> list[list[Point]]:
+                           pad_spacing_nm: int = 0,
+                           pitch_nm: int = 0) -> list[list[Point]]:
         """Return one or more polylines (rounded nm coordinates).
 
         curve_type:       0=Hilbert, 1=Moore, 2=Peano
@@ -1032,6 +1041,8 @@ class SpaceFillingCurveMethods:
         inset_nm:         clearance from the outline for the serpentine path
         pad_spacing_nm:   distance between the two terminals (start / end)
                           of the serpentine path (0 = no paired terminals)
+        pitch_nm:         row-to-row spacing of the custom-shape serpentine;
+                          overrides ``order`` when > 0
         """
         if size_nm <= 0 or order < 1:
             return []
@@ -1050,7 +1061,8 @@ class SpaceFillingCurveMethods:
             return cls.generate_meander(bbox, order, clip_polygons_nm,
                                         corner_radius_nm,
                                         inset_nm=inset_nm,
-                                        pad_spacing_nm=pad_spacing_nm)
+                                        pad_spacing_nm=pad_spacing_nm,
+                                        pitch_nm=pitch_nm)
         if curve_type == 0:
             raw = cls.hilbert_curve(0, 0, size_nm, 0, 0, size_nm, order)
         elif curve_type == 1:
