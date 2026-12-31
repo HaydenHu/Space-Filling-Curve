@@ -5,6 +5,7 @@ so this module can be unit-tested headlessly and reused by the IPC layer.
 """
 from __future__ import annotations
 
+import heapq
 import math
 from typing import Iterable, Sequence
 
@@ -204,11 +205,11 @@ class SpaceFillingCurveMethods:
                 for i in range(steps + 1)]
 
     @staticmethod
-    def _point_in_ring(x: float, y: float, ring, eps: float = 1e-3) -> bool:
-        """Even-odd point-in-ring test; points on the boundary count inside."""
+    def _ring_state(x: float, y: float, ring, eps: float = 1e-3) -> int:
+        """Even-odd ring test -> 0 outside, 1 strictly inside, 2 on edge."""
         n = len(ring)
         if n < 3:
-            return False
+            return 0
         inside = False
         for i in range(n):
             ax, ay = ring[i]
@@ -221,22 +222,38 @@ class SpaceFillingCurveMethods:
             if abs(cross) <= eps * edge_len:
                 dot = (x - ax) * ex + (y - ay) * ey
                 if -eps * edge_len <= dot <= edge_len * (edge_len + eps):
-                    return True
+                    return 2
             if (ay > y) != (by > y):
                 x_int = ax + (y - ay) * ex / ey
                 if x_int > x:
                     inside = not inside
-        return inside
+        return 1 if inside else 0
+
+    @classmethod
+    def _point_in_ring(cls, x: float, y: float, ring,
+                       eps: float = 1e-3) -> bool:
+        """Even-odd test; points on the boundary count as inside."""
+        return cls._ring_state(x, y, ring, eps) != 0
 
     @classmethod
     def point_in_polygons(cls, x: float, y: float, polygons) -> bool:
-        """Return True when (x, y) lies inside one polygon (outer, holes)."""
+        """Return True when (x, y) lies inside a polygon's valid region.
+
+        Points on the outer boundary count as inside; points on a hole
+        boundary also count as inside (the curve may touch the hole edge
+        but must not cross into the hole itself).
+        """
         for polygon in polygons:
             if not polygon:
                 continue
-            if not cls._point_in_ring(x, y, polygon[0]):
+            if cls._ring_state(x, y, polygon[0]) == 0:
                 continue
-            if any(cls._point_in_ring(x, y, hole) for hole in polygon[1:]):
+            blocked = False
+            for hole in polygon[1:]:
+                if cls._ring_state(x, y, hole) == 1:
+                    blocked = True
+                    break
+            if blocked:
                 continue
             return True
         return False
@@ -313,9 +330,179 @@ class SpaceFillingCurveMethods:
                     polylines.append([p0, p1])
         return polylines
 
+    @classmethod
+    def segment_inside(cls, p0, p1, polygons) -> bool:
+        """Return True when the whole segment p0-p1 stays inside polygons."""
+        if not polygons:
+            return True
+        ax, ay = float(p0[0]), float(p0[1])
+        bx, by = float(p1[0]), float(p1[1])
+        length = math.hypot(bx - ax, by - ay)
+        steps = max(2, min(8, int(math.ceil(length / 1e4))))
+        for k in range(steps + 1):
+            t = k / steps
+            if not cls.point_in_polygons(ax + (bx - ax) * t,
+                                         ay + (by - ay) * t, polygons):
+                return False
+        return True
+
+    @classmethod
+    def connect_polylines(cls, polylines, polygons, reference=None) -> list[Point]:
+        """Join clipped curve pieces into ONE continuous polyline.
+
+        Pieces stay in their original curve order; each gap (where the
+        original curve left the polygon) is bridged by a path that stays
+        inside the polygon, found on the curve's own grid.  This keeps the
+        result usable as a single heating / current-carrying path instead
+        of a set of disconnected strokes.
+        """
+        pieces = [list(pl) for pl in polylines if len(pl) >= 2]
+        if not pieces:
+            return []
+        if len(pieces) == 1:
+            return pieces[0]
+        router = _PolygonGridRouter(polygons, reference or pieces[0])
+        if not router.valid:
+            xs = [p[0] for rings in polygons for ring in rings for p in ring]
+            ys = [p[1] for rings in polygons for ring in rings for p in ring]
+            if xs and ys:
+                bbox = (min(xs), min(ys), max(xs), max(ys))
+                step = max(max(bbox[2] - bbox[0],
+                               bbox[3] - bbox[1]) / 32.0, 1.0)
+                router = _PolygonGridRouter(polygons, bbox=bbox, step=step)
+        out: list[Point] = pieces[0]
+        for nxt in pieces[1:]:
+            a = out[-1]
+            d0 = math.hypot(a[0] - nxt[0][0], a[1] - nxt[0][1])
+            d1 = math.hypot(a[0] - nxt[-1][0], a[1] - nxt[-1][1])
+            if d1 < d0:
+                nxt = nxt[::-1]
+            bridge = router.connect(a, nxt[0])
+            if bridge and bridge[-1] == nxt[0]:
+                out.extend(bridge[:-1])
+            else:
+                out.extend(bridge)
+            out.extend(nxt)
+            out = cls.deduplicate(out)
+        return out
+
     # ------------------------------------------------------------------
     # Unified entry points
     # ------------------------------------------------------------------
+    @classmethod
+    def _scanline_intervals(cls, y: float, polygons) -> list[tuple[float, float]]:
+        """Horizontal intervals of the valid polygon region at height y."""
+        spans: list[tuple[float, float]] = []
+        for rings in polygons:
+            xs: list[float] = []
+            for ring in rings:
+                n = len(ring)
+                if n < 3:
+                    continue
+                for i in range(n):
+                    x0, y0 = ring[i]
+                    x1, y1 = ring[(i + 1) % n]
+                    if (y0 > y) != (y1 > y):
+                        t = (y - y0) / (y1 - y0)
+                        xs.append(x0 + t * (x1 - x0))
+            xs.sort()
+            for a, b in zip(xs[0::2], xs[1::2]):
+                if b - a > 1e-6:
+                    spans.append((a, b))
+        if not spans:
+            return []
+        spans.sort()
+        merged: list[tuple[float, float]] = [spans[0]]
+        for a, b in spans[1:]:
+            if a <= merged[-1][1] + 1e-6:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        return [(a, b) for a, b in merged
+                if cls.point_in_polygons((a + b) / 2.0, y, polygons)]
+
+    @classmethod
+    def generate_meander(cls, bbox_nm, order: int, polygons,
+                         corner_radius_nm: int = 0) -> list[list[Point]]:
+        """Continuous raster (boustrophedon) heating path inside polygons.
+
+        Horizontal scan lines of equal pitch fill the custom shape; every
+        interval is traversed exactly once and consecutive intervals are
+        joined by the shortest connection that stays inside the polygon
+        (with a grid path fallback for holes / concave corners).  The
+        result is always ONE continuous polyline.
+        """
+        min_x, min_y, max_x, max_y = bbox_nm
+        width = float(max_x - min_x)
+        height = float(max_y - min_y)
+        if width <= 0 or height <= 0 or not polygons:
+            return []
+        rows = max(2, min(64, 2 ** max(1, int(order))))
+        pitch = height / rows
+        strokes: list[tuple[float, float, float]] = []
+        for k in range(rows):
+            y = min_y + (k + 0.5) * pitch
+            for a, b in cls._scanline_intervals(y, polygons):
+                strokes.append((y, a, b))
+        if not strokes:
+            return []
+
+        def _pt(px, py):
+            return (int(round(px)), int(round(py)))
+
+        remaining = list(range(len(strokes)))
+        start = min(remaining, key=lambda i: (round(strokes[i][0]),
+                                              strokes[i][1]))
+        remaining.remove(start)
+        sy, sxl, sxr = strokes[start]
+        cur = _pt(sxl, sy)
+        out: list[Point] = [cur]
+        end = _pt(sxr, sy)
+        out.append(end)
+        cur = end
+        router = _PolygonGridRouter(polygons, bbox=bbox_nm,
+                                    step=max(pitch, 1.0))
+
+        while remaining:
+            candidates = []
+            for i in remaining:
+                y, xl, xr = strokes[i]
+                for px in (xl, xr):
+                    p = _pt(px, y)
+                    d = math.hypot(p[0] - cur[0], p[1] - cur[1])
+                    candidates.append((d, i, px))
+            candidates.sort(key=lambda c: c[0])
+            chosen = None
+            for d, i, px in candidates:
+                y, xl, xr = strokes[i]
+                entry = _pt(px, y)
+                if cls.segment_inside(cur, entry, polygons):
+                    chosen = (i, entry)
+                    break
+            if chosen is None:
+                _, i, px = candidates[0]
+                y, xl, xr = strokes[i]
+                entry = _pt(px, y)
+                bridge = router.connect(cur, entry)
+                if bridge and bridge[-1] == entry:
+                    out.extend(bridge[:-1])
+                else:
+                    out.extend(bridge)
+                chosen = (i, entry)
+            i, entry = chosen
+            y, xl, xr = strokes[i]
+            exit_pt = _pt(xr, y) if entry[0] == int(round(xl)) else _pt(xl, y)
+            out.append(entry)
+            out.append(exit_pt)
+            cur = exit_pt
+            remaining.remove(i)
+
+        out = cls.deduplicate(out)
+        if corner_radius_nm and corner_radius_nm > 0:
+            out = cls.round_corners(out, corner_radius_nm)
+            out = cls.deduplicate(out)
+        return [out] if len(out) >= 2 else []
+
     @classmethod
     def generate_polylines(cls, curve_type: int, shape: int,
                            size_nm: int, height_nm: int,
@@ -334,6 +521,20 @@ class SpaceFillingCurveMethods:
         """
         if size_nm <= 0 or order < 1:
             return []
+        if clip_polygons_nm:
+            # Custom (Polygon) shape: raster/serpentine heating path, always
+            # one continuous polyline that stays inside the outline.
+            bbox = fit_bbox_nm
+            if bbox is None:
+                xs = [p[0] for rings in clip_polygons_nm
+                      for ring in rings for p in ring]
+                ys = [p[1] for rings in clip_polygons_nm
+                      for ring in rings for p in ring]
+                if not xs or not ys:
+                    return []
+                bbox = (min(xs), min(ys), max(xs), max(ys))
+            return cls.generate_meander(bbox, order, clip_polygons_nm,
+                                        corner_radius_nm)
         if curve_type == 0:
             raw = cls.hilbert_curve(0, 0, size_nm, 0, 0, size_nm, order)
         elif curve_type == 1:
@@ -353,10 +554,7 @@ class SpaceFillingCurveMethods:
 
         pts: list[Point] = [(int(round(x)), int(round(y))) for x, y in raw]
         pts = cls.deduplicate(pts)
-        if clip_polygons_nm:
-            polylines = cls.clip_polyline(pts, clip_polygons_nm)
-        else:
-            polylines = [pts] if len(pts) >= 2 else []
+        polylines = [pts] if len(pts) >= 2 else []
         if corner_radius_nm and corner_radius_nm > 0:
             polylines = [cls.round_corners(pl, corner_radius_nm)
                          for pl in polylines]
@@ -477,4 +675,197 @@ class SpaceFillingCurveMethods:
         for p in points:
             if not out or out[-1] != p:
                 out.append(p)
+        return out
+
+
+class _PolygonGridRouter:
+    """Bridges clipped curve pieces with paths that stay inside the polygon.
+
+    The grid is inferred from the reference curve (spacing between adjacent
+    vertices) so every curve vertex maps onto a grid node.  A grid edge is
+    open when both its end nodes and its midpoint lie inside the polygon.
+    Grid edges already taken by the curve carry a penalty so bridge paths
+    prefer unused channels and avoid retracing existing strokes.
+    """
+
+    MAX_NODES = 60_000
+    OCCUPIED_PENALTY = 6.0
+
+    def __init__(self, polygons, reference=None, bbox=None, step=None):
+        self.polygons = polygons
+        self.valid = False
+        if bbox is not None and step and step > 0:
+            self.min_x, self.min_y, self.max_x, self.max_y = (
+                float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+            if self.max_x <= self.min_x or self.max_y <= self.min_y:
+                return
+            self.nx = max(1, int(round((self.max_x - self.min_x) / step)))
+            self.ny = max(1, int(round((self.max_y - self.min_y) / step)))
+            if (self.nx + 1) * (self.ny + 1) > self.MAX_NODES:
+                return
+            self.sx = (self.max_x - self.min_x) / self.nx
+            self.sy = (self.max_y - self.min_y) / self.ny
+            self.step = max(self.sx, self.sy)
+            self._inside_cache: dict[tuple[int, int], bool] = {}
+            self._edge_cache: dict[tuple, bool] = {}
+            self.occupied: set[tuple] = set()
+            self.valid = True
+            return
+        pts = list(reference or [])
+        if len(pts) < 2:
+            return
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        self.min_x, self.max_x = min(xs), max(xs)
+        self.min_y, self.max_y = min(ys), max(ys)
+        dx = self._median_step(pts, 0)
+        dy = self._median_step(pts, 1)
+        if dx <= 0 or dy <= 0:
+            return
+        self.nx = max(1, int(round((self.max_x - self.min_x) / dx)))
+        self.ny = max(1, int(round((self.max_y - self.min_y) / dy)))
+        if (self.nx + 1) * (self.ny + 1) > self.MAX_NODES:
+            return
+        self.sx = (self.max_x - self.min_x) / self.nx
+        self.sy = (self.max_y - self.min_y) / self.ny
+        self.step = max(self.sx, self.sy)
+        self._inside_cache: dict[tuple[int, int], bool] = {}
+        self._edge_cache: dict[tuple, bool] = {}
+        self.occupied: set[tuple] = set()
+        self._mark_occupied(pts)
+        self.valid = True
+
+    @staticmethod
+    def _median_step(pts, axis):
+        diffs = sorted(abs(b[axis] - a[axis])
+                       for a, b in zip(pts, pts[1:])
+                       if b[axis] != a[axis])
+        return float(diffs[len(diffs) // 2]) if diffs else 0.0
+
+    def _node_xy(self, i, j):
+        return (int(round(self.min_x + self.sx * i)),
+                int(round(self.min_y + self.sy * j)))
+
+    def _nearest_node(self, p):
+        i = int(round((p[0] - self.min_x) / self.sx))
+        j = int(round((p[1] - self.min_y) / self.sy))
+        return (max(0, min(self.nx, i)), max(0, min(self.ny, j)))
+
+    def _node_inside(self, i, j):
+        key = (i, j)
+        value = self._inside_cache.get(key)
+        if value is None:
+            value = SpaceFillingCurveMethods.point_in_polygons(
+                self.min_x + self.sx * i, self.min_y + self.sy * j,
+                self.polygons)
+            self._inside_cache[key] = value
+        return value
+
+    @staticmethod
+    def _edge_key(a, b):
+        return (a, b) if a <= b else (b, a)
+
+    def _edge_open(self, a, b):
+        key = self._edge_key(a, b)
+        value = self._edge_cache.get(key)
+        if value is None:
+            value = (self._node_inside(*a) and self._node_inside(*b)
+                     and SpaceFillingCurveMethods.point_in_polygons(
+                         self.min_x + self.sx * (a[0] + b[0]) / 2.0,
+                         self.min_y + self.sy * (a[1] + b[1]) / 2.0,
+                         self.polygons))
+            self._edge_cache[key] = value
+        return value
+
+    def _mark_occupied(self, pts):
+        for a, b in zip(pts, pts[1:]):
+            na = self._nearest_node(a)
+            nb = self._nearest_node(b)
+            if abs(na[0] - nb[0]) + abs(na[1] - nb[1]) != 1:
+                continue
+            if SpaceFillingCurveMethods.segment_inside(a, b, self.polygons):
+                self.occupied.add(self._edge_key(na, nb))
+
+    def _nearby_nodes(self, p):
+        ci, cj = self._nearest_node(p)
+        nodes = []
+        for i in range(max(0, ci - 1), min(self.nx, ci + 1) + 1):
+            for j in range(max(0, cj - 1), min(self.ny, cj + 1) + 1):
+                if not self._node_inside(i, j):
+                    continue
+                node = (i, j)
+                xy = self._node_xy(i, j)
+                dist = math.hypot(xy[0] - p[0], xy[1] - p[1])
+                if dist <= 2.5 * self.step and \
+                        SpaceFillingCurveMethods.segment_inside(
+                            p, xy, self.polygons):
+                    nodes.append((node, dist))
+        return nodes
+
+    def _find_path(self, a, b):
+        starts = self._nearby_nodes(a)
+        targets = dict(self._nearby_nodes(b))
+        if not starts or not targets:
+            return None
+        penalty = self.step * self.OCCUPIED_PENALTY
+        dist = {}
+        prev = {}
+        heap = []
+        for node, d in starts:
+            if d < dist.get(node, float('inf')):
+                dist[node] = d
+                prev[node] = None
+                heapq.heappush(heap, (d, node))
+        goal = None
+        while heap:
+            d, node = heapq.heappop(heap)
+            if d > dist.get(node, float('inf')) + 1e-9:
+                continue
+            if node in targets:
+                goal = node
+                break
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nb = (node[0] + di, node[1] + dj)
+                if not (0 <= nb[0] <= self.nx and 0 <= nb[1] <= self.ny):
+                    continue
+                if not self._edge_open(node, nb):
+                    continue
+                weight = self.step
+                if self._edge_key(node, nb) in self.occupied:
+                    weight += penalty
+                nd = d + weight
+                if nd < dist.get(nb, float('inf')) - 1e-9:
+                    dist[nb] = nd
+                    prev[nb] = node
+                    heapq.heappush(heap, (nd, nb))
+        if goal is None:
+            return None
+        path = []
+        cur = goal
+        while cur is not None:
+            path.append(cur)
+            cur = prev[cur]
+        path.reverse()
+        for u, v in zip(path, path[1:]):
+            self.occupied.add(self._edge_key(u, v))
+        return path
+
+    def connect(self, a, b):
+        """Points to append after ``a`` so a continuous path reaches ``b``."""
+        if not self.valid:
+            return [b]
+        if SpaceFillingCurveMethods.segment_inside(a, b, self.polygons):
+            return [b]
+        path = self._find_path(a, b)
+        if not path:
+            return [b]
+        out = []
+        last = a
+        for node in path:
+            p = self._node_xy(*node)
+            if p != last:
+                out.append(p)
+                last = p
+        if b != last:
+            out.append(b)
         return out

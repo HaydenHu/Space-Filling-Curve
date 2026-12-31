@@ -1,7 +1,7 @@
 {
   "$schema": "https://go.kicad.org/pcm/schemas/v2",
   "name": "Space-Filling_Curve",
-  "description": "Generate space-filled curves, square, circle, and rectangular outer contours.",
+  "description": "Generate space-filled curves, square, circle, and rectangular outer contours; custom shapes get a continuous serpentine heating path.",
   "description_full": "Hilbert, Moore, and Peano curves, and generate their circular and rectangular curves. KiCad 11 IPC API version.",
   "identifier": "com.github.haydenhu.space-filling-curve",
   "type": "plugin",
@@ -24,7 +24,7 @@
   "tags": ["pcb", "curve", "hilbert", "moore", "peano", "ipc"],
   "versions": [
     {
-      "version": "1.4.0",
+      "version": "1.5.0",
       "status": "stable",
       "kicad_version": "11.0",
       "runtime": "ipc"

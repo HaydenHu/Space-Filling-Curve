@@ -156,19 +156,78 @@ class TestGeometry(unittest.TestCase):
             0, 3, 40 * mm, 40 * mm, 4,
             fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
             clip_polygons_nm=[triangle])
-        self.assertTrue(polylines)
-        total = sum(len(pl) - 1 for pl in polylines)
+        self.assertEqual(len(polylines), 1)
+        pl = polylines[0]
+        total = len(pl) - 1
         self.assertLess(total, 16 ** 2)
-        self.assertGreater(total, 50)
-        self.assertGreater(len(polylines), 1)
-        for pl in polylines:
-            self.assertEqual(pl, G.deduplicate(pl))
-            for a, b in zip(pl, pl[1:]):
-                self.assertNotEqual(a, b)
-            for x, y in pl:
-                self.assertGreaterEqual(x, -2)
-                self.assertGreaterEqual(y, -2)
-                self.assertLessEqual(x + y, 40 * mm + 2)
+        self.assertGreater(total, 10)
+        self.assertEqual(pl, G.deduplicate(pl))
+        for a, b in zip(pl, pl[1:]):
+            self.assertNotEqual(a, b)
+            self.assertTrue(G.segment_inside(a, b, [triangle]), (a, b))
+        for x, y in pl:
+            self.assertGreaterEqual(x, -2)
+            self.assertGreaterEqual(y, -2)
+            self.assertLessEqual(x + y, 40 * mm + 2)
+
+    def test_meander_continuous_for_all_shapes(self):
+        mm = 1_000_000
+        cases = {
+            'triangle': [[(0.0, 0.0), (40.0 * mm, 0.0), (0.0, 40.0 * mm)]],
+            'L-shape': [[(0.0, 0.0), (40.0 * mm, 0.0), (40.0 * mm, 15.0 * mm),
+                         (15.0 * mm, 15.0 * mm), (15.0 * mm, 40.0 * mm),
+                         (0.0, 40.0 * mm)]],
+            'hole': [
+                [(0.0, 0.0), (40.0 * mm, 0.0),
+                 (40.0 * mm, 40.0 * mm), (0.0, 40.0 * mm)],
+                [(15.0 * mm, 15.0 * mm), (25.0 * mm, 15.0 * mm),
+                 (25.0 * mm, 25.0 * mm), (15.0 * mm, 25.0 * mm)],
+            ],
+        }
+        for name, rings in cases.items():
+            with self.subTest(shape=name):
+                polylines = G.generate_polylines(
+                    0, 3, 40 * mm, 40 * mm, 4,
+                    fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
+                    clip_polygons_nm=[rings])
+                # A heating path must be ONE continuous polyline...
+                self.assertEqual(len(polylines), 1)
+                pl = polylines[0]
+                self.assertEqual(pl, G.deduplicate(pl))
+                self.assertGreater(len(pl), 20)
+                # ...and every single segment must stay inside the outline.
+                for a, b in zip(pl, pl[1:]):
+                    self.assertTrue(G.segment_inside(a, b, [rings]), (name, a, b))
+
+    def test_meander_rounded_corners_stay_inside(self):
+        mm = 1_000_000
+        triangle = [[(0.0, 0.0), (40.0 * mm, 0.0), (0.0, 40.0 * mm)]]
+        polylines = G.generate_polylines(
+            0, 3, 40 * mm, 40 * mm, 4, corner_radius_nm=300_000,
+            fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
+            clip_polygons_nm=[triangle])
+        self.assertEqual(len(polylines), 1)
+        pl = polylines[0]
+        self.assertEqual(pl, G.deduplicate(pl))
+        for a, b in zip(pl, pl[1:]):
+            self.assertNotEqual(a, b)
+            self.assertTrue(G.segment_inside(a, b, [triangle]), (a, b))
+        for x, y in pl:
+            self.assertLessEqual(x + y, 40 * mm + 2)
+
+    def test_connect_polylines_bridges_hole(self):
+        mm = 1_000_000
+        outer = [(0.0, 0.0), (40.0 * mm, 0.0),
+                 (40.0 * mm, 40.0 * mm), (0.0, 40.0 * mm)]
+        hole = [(15.0 * mm, 15.0 * mm), (25.0 * mm, 15.0 * mm),
+                (25.0 * mm, 25.0 * mm), (15.0 * mm, 25.0 * mm)]
+        rings = [outer, hole]
+        left = [(5.0 * mm, 20.0 * mm), (15.0 * mm, 20.0 * mm)]
+        right = [(25.0 * mm, 20.0 * mm), (35.0 * mm, 20.0 * mm)]
+        pl = G.connect_polylines([left, right], [rings])
+        self.assertGreater(len(pl), 4)
+        for a, b in zip(pl, pl[1:]):
+            self.assertTrue(G.segment_inside(a, b, [rings]), (a, b))
 
     def test_clip_polyline_with_hole(self):
         mm = 1_000_000
@@ -180,7 +239,7 @@ class TestGeometry(unittest.TestCase):
             0, 3, 40 * mm, 40 * mm, 4,
             fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
             clip_polygons_nm=[[outer, hole]])
-        self.assertTrue(polylines)
+        self.assertEqual(len(polylines), 1)
         for pl in polylines:
             for a, b in zip(pl, pl[1:]):
                 mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
@@ -195,7 +254,7 @@ class TestGeometry(unittest.TestCase):
             0, 3, 40 * mm, 40 * mm, 3, corner_radius_nm=500_000,
             fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
             clip_polygons_nm=[triangle])
-        self.assertTrue(polylines)
+        self.assertEqual(len(polylines), 1)
         for pl in polylines:
             self.assertEqual(pl, G.deduplicate(pl))
             for x, y in pl:

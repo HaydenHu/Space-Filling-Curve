@@ -347,7 +347,7 @@ class TestSelectionRegion(unittest.TestCase):
             0, region['shape'], region['size_nm'], region['height_nm'], 4,
             fit_bbox_nm=region['bbox'],
             clip_polygons_nm=region.get('polygons'))
-        self.assertTrue(polylines)
+        self.assertEqual(len(polylines), 1)
         segments = 0
         for pl in polylines:
             segments += len(pl) - 1
@@ -366,7 +366,7 @@ class TestSelectionRegion(unittest.TestCase):
             0, region['shape'], region['size_nm'], region['height_nm'], 4,
             fit_bbox_nm=region['bbox'],
             clip_polygons_nm=region.get('polygons'))
-        self.assertTrue(polylines)
+        self.assertEqual(len(polylines), 1)
         for pl in polylines:
             for a, b in zip(pl, pl[1:]):
                 mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0

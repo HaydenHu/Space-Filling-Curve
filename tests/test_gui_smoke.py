@@ -160,10 +160,10 @@ class TestGuiSmoke(unittest.TestCase):
 
             polylines = dlg._region_points(region, {
                 'curve_type': 0, 'order': 4, 'corner_radius_nm': 0})
-            self.assertGreater(len(polylines), 1)
-            for pl in polylines:
-                for x, y in pl:
-                    self.assertLessEqual(x + y, 40_000_000 + 2)
+            self.assertEqual(len(polylines), 1)
+            self.assertFalse(dlg.type_combo.IsEnabled())
+            for x, y in polylines[0]:
+                self.assertLessEqual(x + y, 40_000_000 + 2)
 
             dlg.size_spin.SetValue(30.0)
             self.assertFalse(dlg._fit_matches())

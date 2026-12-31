@@ -178,6 +178,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
         selection = self.shape_combo.GetSelection()
         self.set_curve_image(selection, self.type_combo.GetSelection())
         self.height_spin.Enable(selection in (2, 3))
+        # Custom (Polygon) outlines use the continuous meander generator,
+        # so the Hilbert / Moore / Peano choice does not apply there.
+        self.type_combo.Enable(selection != 3)
 
     def OnTypeChanged(self, event):
         self.set_curve_image(self.shape_combo.GetSelection(),
@@ -218,6 +221,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
         self.size_spin.SetValue(min(size_mm, self.size_spin.GetMax()))
         self.height_spin.SetValue(min(height_value, self.height_spin.GetMax()))
         self.height_spin.Enable(shape in (2, 3))
+        self.type_combo.Enable(shape != 3)
         self.set_curve_image(shape, self.type_combo.GetSelection())
         self._fit_bbox = tuple(region['bbox'])
         self._fit_polygons = region.get('polygons') if shape == 3 else None
