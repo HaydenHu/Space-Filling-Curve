@@ -260,6 +260,61 @@ class TestGeometry(unittest.TestCase):
             for x, y in pl:
                 self.assertLessEqual(x + y, 40 * mm + 2)
 
+    def test_segment_inside_rejects_notch_crossing(self):
+        mm = 1_000_000
+        ring = [(0, 0), (24 * mm, 0), (24 * mm, 25 * mm),
+                (40 * mm, 25 * mm), (40 * mm, 42 * mm), (0, 42 * mm)]
+        # Diagonal jumping across the bottom-right notch must be rejected.
+        self.assertFalse(G.segment_inside(
+            (24 * mm - 300_000, 23 * mm), (40 * mm - 300_000, 29 * mm),
+            [[ring]]))
+        # Orthogonal detour along the notch corner stays inside.
+        self.assertTrue(G.segment_inside(
+            (24 * mm - 300_000, 23 * mm), (24 * mm - 300_000, 29 * mm),
+            [[ring]]))
+        self.assertTrue(G.segment_inside(
+            (24 * mm - 300_000, 29 * mm), (40 * mm - 300_000, 29 * mm),
+            [[ring]]))
+
+    def test_meander_notch_l_shape_never_crosses_notch(self):
+        mm = 1_000_000
+        width, height = 40 * mm, 42 * mm
+        nx, ny = 24 * mm, 25 * mm
+        rings = [[(0, 0), (nx, 0), (nx, ny), (width, ny),
+                  (width, height), (0, height)]]
+        for order in (3, 4):
+            with self.subTest(order=order):
+                polylines = G.generate_polylines(
+                    0, 3, width, height, order,
+                    fit_bbox_nm=(0, 0, width, height),
+                    clip_polygons_nm=[rings])
+                self.assertEqual(len(polylines), 1)
+                pl = polylines[0]
+                self.assertEqual(pl, G.deduplicate(pl))
+                self.assertGreater(len(pl), 10)
+                for a, b in zip(pl, pl[1:]):
+                    self.assertTrue(G.segment_inside(a, b, [rings]),
+                                    (order, a, b))
+                for x, y in pl:
+                    self.assertFalse(x > nx and y < ny, (order, x, y))
+
+    def test_meander_notch_rounded_corners_stay_inside(self):
+        mm = 1_000_000
+        width, height = 40 * mm, 42 * mm
+        nx, ny = 24 * mm, 25 * mm
+        rings = [[(0, 0), (nx, 0), (nx, ny), (width, ny),
+                  (width, height), (0, height)]]
+        polylines = G.generate_polylines(
+            0, 3, width, height, 4, corner_radius_nm=1_500_000,
+            fit_bbox_nm=(0, 0, width, height),
+            clip_polygons_nm=[rings])
+        self.assertEqual(len(polylines), 1)
+        pl = polylines[0]
+        for a, b in zip(pl, pl[1:]):
+            self.assertTrue(G.segment_inside(a, b, [rings]), (a, b))
+        for x, y in pl:
+            self.assertFalse(x > nx and y < ny, (x, y))
+
 
 if __name__ == '__main__':
     unittest.main()

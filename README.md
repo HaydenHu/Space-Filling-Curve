@@ -17,7 +17,7 @@ Install via KiCad Plugin and Content Manager (PCM) from the release package, or 
 
 - Curve types: Hilbert, Moore, Peano
 - Outer contours: Square, Circle, Rectangle, and Polygon
-- Custom shapes (Polygon): generates a **continuous serpentine (meander) heating path** — one single unbroken polyline, equal line pitch, every segment stays inside the selected outline (holes and concave corners are routed around, never cut into disconnected pieces); the Hilbert/Moore/Peano selector is disabled for custom shapes
+- Custom shapes (Polygon): generates a **continuous serpentine (meander) heating path** — one single unbroken polyline, equal line pitch, rows traversed strictly in serpentine order and every segment verified inside the selected outline (notches, concave corners and holes are routed around orthogonally; no long diagonals cut across a notch); rounded corners automatically shrink or stay sharp where the outline is close; the Hilbert/Moore/Peano selector is disabled for custom shapes
 - Optional rounded corners: fillet every turn with a configurable radius in mm (`0` = sharp corners)
 - Auto-fit: select a board outline (Edge.Cuts lines/arcs) or a graphic shape/zone on the PCB and click **From Selection** to generate the curve inside it; arbitrary polygons (triangles, L-shapes, polygons with holes) get the exact selected outline; the dialog title shows the plugin version
 - Multilingual UI (English / 简体中文) that follows the system language automatically
