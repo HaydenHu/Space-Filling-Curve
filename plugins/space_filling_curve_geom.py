@@ -693,9 +693,23 @@ class SpaceFillingCurveMethods:
             return []
         inset = int(max(0, inset_nm))
         spacing = int(max(0, pitch_nm))
+        spacing_pitch = spacing
         if spacing > 0:
             usable = max(1.0, height - 2 * inset)
-            rows_n = max(2, min(128, int(round(usable / spacing))))
+            target = usable / spacing
+            if pad_spacing_nm > 0:
+                # Paired terminals start and end on the left, which needs
+                # an even row count; pick the closest even count.
+                base = int(round(target / 2.0)) * 2
+                best_n, best_err = None, None
+                for cand_n in (base - 2, base, base + 2):
+                    if 2 <= cand_n <= 128:
+                        err = abs(usable / cand_n - spacing)
+                        if best_err is None or err < best_err:
+                            best_n, best_err = cand_n, err
+                rows_n = best_n if best_n is not None else 2
+            else:
+                rows_n = max(2, min(128, int(round(target))))
         else:
             rows_n = max(2, min(64, 2 ** max(1, int(order))))
         pitch = (height - 2 * inset) / rows_n
@@ -744,14 +758,15 @@ class SpaceFillingCurveMethods:
                     out.append((y, [pick]))
             return out
 
-        def build_rows(raw, x_start):
+        def build_rows(raw, x_start, min_len_override=None):
+            ml = min_len if min_len_override is None else min_len_override
             out = []
             for y, segs in raw:
                 clipped = []
                 for a, b in segs:
                     la = max(a, x_start)
                     rb = min(b, limit_x)
-                    if rb - la >= min_len:
+                    if rb - la >= ml:
                         clipped.append((la, rb))
                 if clipped:
                     out.append((y, clipped))
@@ -759,42 +774,70 @@ class SpaceFillingCurveMethods:
 
         def run_attempt(raw_rows):
             # Try to place two parallel terminals (pad spacing) on the
-            # bottom edge, left of the serpentine field.
+            # bottom edge, left of the serpentine field.  The leads use the
+            # same clearance from the outline as the serpentine rows and
+            # the lead channel width is driven by the row spacing.
             spacing = int(max(0, pad_spacing_nm))
             terminals = None
             chosen_rows = None
-            if spacing > 0:
-                clearance = max(margin, 1.0)
-                min_field = max(pitch, 2 * margin, 1.0)
-                step_x = max(spacing * 0.5, margin, 1.0)
-                cand = float(left_x)
+            if spacing > 0 and rows_n % 2 == 0:
+                term_inset = row_inset
+                min_field = max(pitch, 2 * term_inset, 1.0)
+                step_x = max(spacing * 0.5, term_inset, 1.0)
+                cand = float(min_x + term_inset)
                 tries = 0
                 while tries < 80:
-                    if cand + spacing + clearance + min_field > limit_x:
-                        break
                     x1 = int(round(cand))
                     x2 = int(round(cand + spacing))
-                    x_start = int(round(cand + spacing + clearance))
-                    rows_try = build_rows(raw_rows, x_start)
-                    if len(rows_try) >= 2:
+                    if spacing_pitch > 0:
+                        gap = max(pitch, spacing + term_inset)
+                    else:
+                        gap = spacing + term_inset
+                    x_start = int(round(cand + gap))
+                    if x_start + min_field > limit_x:
+                        break
+                    # Keep even the short rows near narrow ends so the
+                    # serpentine can still end on the left next to pads;
+                    # trim one end row only if the surviving count is odd.
+                    rows_try = build_rows(raw_rows, x_start,
+                                          min_len_override=100_000)
+                    if len(rows_try) % 2 and len(rows_try) > 2:
+                        first_len = sum(b - a for a, b in rows_try[0][1])
+                        last_len = sum(b - a for a, b in rows_try[-1][1])
+                        if first_len < last_len:
+                            rows_try = rows_try[1:]
+                        else:
+                            rows_try = rows_try[:-1]
+                    if len(rows_try) >= 2 and len(rows_try) % 2 == 0:
                         y_top = rows_try[0][0]
                         y_bot = rows_try[-1][0]
+                        entry_top = rows_try[0][1][0][0]
+                        exit_last = rows_try[-1][1][0][0]
                         y_end1 = cls._column_bottom(x1, polygons, edges,
-                                                    margin, bottom, top)
+                                                    term_inset, bottom, top)
                         y_end2 = cls._column_bottom(x2, polygons, edges,
-                                                    margin, bottom, top)
+                                                    term_inset, bottom, top)
                         if y_end1 is not None and y_end2 is not None:
                             # Both pads must sit on one horizontal line so
                             # their centre distance equals the spacing.
                             y_end = min(y_end1, y_end2)
                             if (cls._point_clear(x1, y_end, polygons, edges,
-                                                 margin)
+                                                 term_inset)
+                                    and cls._point_clear(
+                                        x2, y_end, polygons, edges,
+                                        term_inset)
                                     and cls._column_clear(
                                         x1, y_top, y_end, polygons, edges,
-                                        margin)
+                                        term_inset)
                                     and cls._column_clear(
                                         x2, y_bot, y_end, polygons, edges,
-                                        margin)):
+                                        term_inset)
+                                    and cls._segment_clear(
+                                        (x1, y_top), (entry_top, y_top),
+                                        polygons, edges, term_inset)
+                                    and cls._segment_clear(
+                                        (x2, y_bot), (exit_last, y_bot),
+                                        polygons, edges, term_inset)):
                                 terminals = (x1, x2, x_start, y_end, y_end)
                                 chosen_rows = rows_try
                                 break
@@ -904,44 +947,28 @@ class SpaceFillingCurveMethods:
 
                 y_top = rows_data[0][0]
                 y_bot = rows_data[-1][0]
-                if terms is not None:
-                    # Even row count: start at the left end of row 0 and
-                    # end at the left end of the last row.  Odd row count:
-                    # start at the right end of row 0 instead, so the path
-                    # still finishes on the left side next to the
-                    # terminals without dropping rows.
-                    start_dir = 1 if len(rows_data) % 2 == 0 else -1
-                else:
-                    start_dir = 1
+                start_dir = 1
                 if terms is not None:
                     x1, x2, x_start, y_end1, y_end2 = terms
                     first_y, first_segs = rows_data[0]
-                    first_x = (first_segs[0][0] if start_dir > 0
-                               else first_segs[-1][1])
-                    first_entry = (first_x, first_y)
-                    top_y = int(round(top))
-                    # Lead-in: up the outer column to the gap line above
-                    # the first row, across, then into the first row.
-                    rail = [(x1, y_end1), (x1, top_y),
-                            (first_entry[0], top_y), first_entry]
+                    first_entry = (first_segs[0][0], first_y)
+                    # Lead-in: straight up the left margin beside the
+                    # serpentine field (using the same inset clearance as
+                    # the rows), then it merges directly into row 0 like an
+                    # extension of the first serpentine row.
+                    lead_pt = (x1, first_y)
+                    rail = [(x1, y_end1), lead_pt]
                     if try_straight(rail):
                         for p in rail:
                             add(p)
-                        cur = first_entry
+                        cur = lead_pt
                     else:
-                        i_top = grid.yj.get(y_top)
-                        blocked = set()
-                        if i_top is not None:
-                            for i, xv in enumerate(grid.xs):
-                                if xv < first_entry[0]:
-                                    blocked.add((i, i_top))
-                        route = route_checked((x1, y_end1), first_entry,
-                                              blocked)
+                        route = route_checked((x1, y_end1), lead_pt)
                         if route is None:
                             return None
                         for p in route:
                             add(p)
-                        cur = first_entry
+                        cur = lead_pt
                 for idx, (y, segs) in enumerate(rows_data):
                     direction = start_dir if idx % 2 == 0 else -start_dir
                     ordered = segs if direction > 0 else list(reversed(segs))

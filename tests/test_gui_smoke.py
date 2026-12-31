@@ -196,7 +196,7 @@ class TestGuiSmoke(unittest.TestCase):
             gaps = [b - a for a, b in zip(row_ys, row_ys[1:])]
             # The top lead-in rail shares its y-level with the first level;
             # all actual row-to-row gaps equal the requested spacing.
-            spaced = [g for g in gaps if abs(g - 3_000_000) <= 100_000]
+            spaced = [g for g in gaps if abs(g - 3_000_000) <= 300_000]
             self.assertGreaterEqual(len(spaced), len(gaps) - 1)
 
             # Switching away from the custom tab drops the fitted polygon.

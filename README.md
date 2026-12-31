@@ -20,6 +20,7 @@ Install via KiCad Plugin and Content Manager (PCM) from the release package, or 
 - The dialog has two tabs: **Standard Curve** (Square / Circle / Rectangle, Hilbert / Moore / Peano, order) and **Custom Shape** (arbitrary board outlines)
 - Custom Shape tab: generates a **continuous serpentine (meander) heating path** — one single unbroken polyline that fills the selected outline row by row, with no self-intersections, crossings or overlapping segments
 - The custom shape uses a **row spacing** parameter (走线间距, mm) instead of an order: adjacent rows are spaced by the requested pitch
+- Lead-in / lead-out tracks extend the first and last serpentine rows directly, so they keep the **same inset clearance** as the serpentine rows; the lead channel width and field start are driven by the row spacing (and never closer than pad spacing + clearance)
 - Live **preview** on the Custom Shape tab: shows the serpentine generated with the current spacing / inset / pad spacing / corner radius for the selected outline, or for a built-in L-shaped demo outline before a selection is made
 - Configurable **inset distance** (内缩距离, default **0.5 mm**): every point and segment of the serpentine keeps this clearance from the outline and cutouts
 - Start and end **pad spacing** (端子间距, default **2.5 mm**): the two terminals of the serpentine sit side by side on one horizontal line with their centres exactly this far apart, connected to the field by two parallel lead tracks

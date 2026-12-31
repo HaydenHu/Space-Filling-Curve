@@ -408,7 +408,7 @@ class TestGeometry(unittest.TestCase):
         mm = 1_000_000
         size = 40 * mm
         rings = [[(0, 0), (size, 0), (size, size), (0, size)]]
-        for spacing_mm, expected_rows in ((3.0, 13), (2.0, 20)):
+        for spacing_mm, expected_rows in ((3.0, 14), (2.0, 20)):
             with self.subTest(spacing_mm=spacing_mm):
                 pl = self._assert_meander_clean(
                     rings, size, size, 1, inset_nm=500_000,
@@ -436,6 +436,49 @@ class TestGeometry(unittest.TestCase):
                 dy = pl[0][1] - pl[-1][1]
                 self.assertAlmostEqual(
                     dx * dx + dy * dy, 2_500_000 ** 2, delta=2_500_000 ** 2 * 0.001)
+
+
+    def test_meander_lead_matches_inset_and_follows_spacing(self):
+        mm = 1_000_000
+        size = 40 * mm
+        rings = [[(0, 0), (size, 0), (size, size), (0, size)]]
+        edges = G._outline_edges([rings])
+        leads = {}
+        row_starts = {}
+        for spacing_mm in (2.0, 4.0):
+            pls = G.generate_polylines(
+                0, 3, size, size, 1,
+                fit_bbox_nm=(0, 0, size, size),
+                clip_polygons_nm=[rings],
+                inset_nm=500_000, pad_spacing_nm=2_500_000,
+                pitch_nm=int(spacing_mm * mm))
+            self.assertEqual(len(pls), 1)
+            pl = pls[0]
+            segs = list(zip(pl, pl[1:]))
+
+            def seg_clear(a, b):
+                return min(
+                    G._dist_to_edges(a[0] + (b[0] - a[0]) * k / 12,
+                                     a[1] + (b[1] - a[1]) * k / 12, edges)
+                    for k in range(13))
+
+            lead_seg = next(s for s in segs
+                            if s[0][0] == s[1][0] and abs(s[1][1] - s[0][1]) > 10 * mm)
+            row_segs = [s for s in segs
+                        if s[0][1] == s[1][1] and abs(s[1][0] - s[0][0]) > 5 * mm]
+            row_clear = min(seg_clear(*s) for s in row_segs)
+            # The lead-in line now keeps the same inset clearance as the
+            # serpentine rows instead of hugging the outline closer.
+            self.assertAlmostEqual(seg_clear(*lead_seg), row_clear,
+                                   delta=20_000)
+            self.assertGreaterEqual(seg_clear(*lead_seg), 500_000)
+            leads[spacing_mm] = seg_clear(*lead_seg)
+            row_starts[spacing_mm] = min(
+                min(s[0][0], s[1][0]) for s in row_segs
+                if s[0][1] > 4 * mm)
+        # Larger row spacing pushes the field start (and lead channel)
+        # further from the lead-in column.
+        self.assertGreater(row_starts[4.0], row_starts[2.0])
 
 
 
