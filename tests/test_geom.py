@@ -476,9 +476,14 @@ class TestGeometry(unittest.TestCase):
             row_starts[spacing_mm] = min(
                 min(s[0][0], s[1][0]) for s in row_segs
                 if s[0][1] > 4 * mm)
-        # Larger row spacing pushes the field start (and lead channel)
-        # further from the lead-in column.
-        self.assertGreater(row_starts[4.0], row_starts[2.0])
+        # The field starts right beside the lead-in column (compact
+        # channel, no wide empty strip) regardless of the row spacing.
+        self.assertEqual(row_starts[4.0], row_starts[2.0])
+        lead_x = min(s[0][0] for s in segs
+                     if s[0][0] == s[1][0] and abs(s[1][1] - s[0][1]) > 10 * mm)
+        field_gap = row_starts[2.0] - lead_x
+        self.assertGreaterEqual(field_gap, 500_000)
+        self.assertLessEqual(field_gap, 1_200_000)
 
 
 

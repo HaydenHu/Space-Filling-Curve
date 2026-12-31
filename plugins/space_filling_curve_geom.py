@@ -789,10 +789,12 @@ class SpaceFillingCurveMethods:
                 while tries < 80:
                     x1 = int(round(cand))
                     x2 = int(round(cand + spacing))
-                    if spacing_pitch > 0:
-                        gap = max(pitch, spacing + term_inset)
-                    else:
-                        gap = spacing + term_inset
+                    # Only the lead-in column needs a full-height channel;
+                    # the field starts right after it with the same inset
+                    # clearance so no wide empty strip remains.  The
+                    # lead-out runs from the last row directly to the
+                    # second pad below it.
+                    gap = max(term_inset, 1.0)
                     x_start = int(round(cand + gap))
                     if x_start + min_field > limit_x:
                         break
@@ -821,22 +823,21 @@ class SpaceFillingCurveMethods:
                             # Both pads must sit on one horizontal line so
                             # their centre distance equals the spacing.
                             y_end = min(y_end1, y_end2)
-                            if (cls._point_clear(x1, y_end, polygons, edges,
-                                                 term_inset)
+                            if (y_end > y_bot
+                                    and cls._point_clear(
+                                        x1, y_end, polygons, edges,
+                                        term_inset)
                                     and cls._point_clear(
                                         x2, y_end, polygons, edges,
                                         term_inset)
                                     and cls._column_clear(
                                         x1, y_top, y_end, polygons, edges,
                                         term_inset)
-                                    and cls._column_clear(
-                                        x2, y_bot, y_end, polygons, edges,
-                                        term_inset)
                                     and cls._segment_clear(
                                         (x1, y_top), (entry_top, y_top),
                                         polygons, edges, term_inset)
                                     and cls._segment_clear(
-                                        (x2, y_bot), (exit_last, y_bot),
+                                        (exit_last, y_bot), (x2, y_end),
                                         polygons, edges, term_inset)):
                                 terminals = (x1, x2, x_start, y_end, y_end)
                                 chosen_rows = rows_try
@@ -995,7 +996,9 @@ class SpaceFillingCurveMethods:
                     end = (x2, y_end2)
                     corner_pt = (x2, y_bot)
                     if cur != end:
-                        if (cur != corner_pt
+                        if try_straight([cur, end]):
+                            add(end)
+                        elif (cur != corner_pt and x2 <= cur[0]
                                 and try_straight([cur, corner_pt, end])):
                             add(end)
                         else:
