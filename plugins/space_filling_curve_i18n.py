@@ -34,6 +34,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         'shape.square': 'Square',
         'shape.circle': 'Circle',
         'shape.rectangle': 'Rectangle',
+        'shape.polygon': 'Polygon',
         'curve.hilbert': 'Hilbert',
         'curve.moore': 'Moore',
         'curve.peano': 'Peano',
@@ -50,6 +51,9 @@ _STRINGS: dict[str, dict[str, str]] = {
         'warn.size_width': 'Size and Width must be greater than 0.',
         'warn.width': 'Width must be greater than 0.',
         'warn.layer': 'Please select a PCB layer.',
+        'warn.polygon': ('Polygon shape requires a selected polygon. Select the '
+                         'polygon and click From Selection, or choose Square/'
+                         'Circle/Rectangle.'),
         'error.no_selection': ('No board outline or shape is selected. Select the '
                                'board outline (Edge.Cuts) or a graphic shape/zone '
                                'on the PCB, then click From Selection.'),
@@ -76,6 +80,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         'shape.square': '方形',
         'shape.circle': '圆形',
         'shape.rectangle': '矩形',
+        'shape.polygon': '多边形',
         'curve.hilbert': 'Hilbert',
         'curve.moore': 'Moore',
         'curve.peano': 'Peano',
@@ -92,6 +97,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         'warn.size_width': '尺寸和线宽必须大于 0。',
         'warn.width': '线宽必须大于 0。',
         'warn.layer': '请选择一个 PCB 图层。',
+        'warn.polygon': ('多边形外形需要先选中多边形。请选中多边形后点击“从选区生成”，'
+                         '或改选方形／圆形／矩形。'),
         'error.no_selection': ('没有选中的板框或形状。请先在 PCB 编辑器中选中板框线'
                                '（Edge.Cuts）或一个图形（矩形、圆、多边形、线条）／'
                                '铺铜区域，再点击“从选区生成”。'),

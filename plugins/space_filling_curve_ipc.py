@@ -14,21 +14,25 @@ from kipy.proto.board import board_types_pb2
 from kipy.proto.common.types import (DocumentType, KiCadObjectType,
                                      base_types_pb2)
 
+import space_filling_curve_geom as geom
 from space_filling_curve_i18n import t as _t
 
 NM_PER_MM = 1_000_000.0
 BATCH_SIZE = 500
-PLUGIN_VERSION = '1.3.0'
+PLUGIN_VERSION = '1.4.0'
 DEFAULT_IDENTIFIER = 'com.github.haydenhu.space-filling-curve'
 SELECTION_TYPES = (KiCadObjectType.KOT_PCB_SHAPE, KiCadObjectType.KOT_PCB_ZONE)
 
 SHAPE_SQUARE = 0
 SHAPE_CIRCLE = 1
 SHAPE_RECTANGLE = 2
-SHAPE_NAMES = ('Square', 'Circle', 'Rectangle')
+SHAPE_POLYGON = 3
+SHAPE_NAMES = ('Square', 'Circle', 'Rectangle', 'Polygon')
 
 _ASPECT_TOLERANCE = 0.015   # 1.5 % width/height difference still counts as square
 _ROUND_TOLERANCE = 0.04     # sample radius deviation allowed for a circle
+_AREA_TOLERANCE = 0.002     # polygon area deficit treated as bbox-filling shape
+_POINT_TOL_NM = 2000.0      # endpoint tolerance when chaining outline segments
 
 
 def _vec_nm(x_nm: int, y_nm: int) -> base_types_pb2.Vector2:
@@ -47,38 +51,115 @@ def _merge_boxes(boxes):
             max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def _polygon_geometry(poly) -> tuple[list[tuple[float, float]], tuple[int, int, int, int]]:
-    """Return sample points and bounding box of a PolygonWithHoles wrapper."""
+def _close_points(a, b, tol: float = _POINT_TOL_NM) -> bool:
+    return abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol
+
+
+def _ring_area(ring) -> float:
+    """Signed shoelace area of a closed ring (implicit closing edge)."""
+    if len(ring) < 3:
+        return 0.0
+    total = 0.0
+    for (x0, y0), (x1, y1) in zip(ring, list(ring[1:]) + [ring[0]]):
+        total += x0 * y1 - x1 * y0
+    return total * 0.5
+
+
+def _polygon_area(polygon) -> float:
+    """Area of ``[outer_ring, *hole_rings]`` in square nanometres."""
+    outer = abs(_ring_area(polygon[0]))
+    holes = sum(abs(_ring_area(hole)) for hole in polygon[1:])
+    return max(0.0, outer - holes)
+
+
+def _ring_from_polyline(polyline) -> list[tuple[float, float]]:
+    """Convert a PolyLine (points and arc nodes) into a closed point ring."""
+    pts: list[tuple[float, float]] = []
+    for node in polyline.nodes:
+        if node.has_point:
+            p = (float(node.point.x), float(node.point.y))
+            if not pts or not _close_points(pts[-1], p, 1e-6):
+                pts.append(p)
+        elif node.has_arc:
+            arc = node.arc
+            samples = geom.SpaceFillingCurveMethods.sample_arc(
+                (arc.start.x, arc.start.y),
+                (arc.mid.x, arc.mid.y),
+                (arc.end.x, arc.end.y))
+            for sample in samples:
+                p = (float(sample[0]), float(sample[1]))
+                if not pts or not _close_points(pts[-1], p, 1e-6):
+                    pts.append(p)
+    if len(pts) >= 2 and _close_points(pts[0], pts[-1], 1e-6):
+        pts.pop()
+    return pts if len(pts) >= 3 else []
+
+
+def _polygon_geometry(poly):
+    """Return (samples, bbox, polygon) for a PolygonWithHoles wrapper.
+
+    ``polygon`` is ``[outer_ring, *hole_rings]`` or None.
+    """
     box = poly.bounding_box()
     bbox = (box.pos.x, box.pos.y, box.pos.x + box.size.x, box.pos.y + box.size.y)
+    outer = _ring_from_polyline(poly.outline)
+    holes: list[list[tuple[float, float]]] = []
+    if outer:
+        try:
+            for hole in poly.holes:
+                ring = _ring_from_polyline(hole)
+                if ring:
+                    holes.append(ring)
+        except Exception:
+            holes = []
+    rings = ([outer] + holes) if outer else []
     samples: list[tuple[float, float]] = []
-    rings = [poly.outline]
-    try:
-        rings.extend(poly.holes)
-    except Exception:
-        pass
     for ring in rings:
-        ring_pts: list[tuple[float, float]] = []
-        for node in ring.nodes:
-            if node.has_point:
-                ring_pts.append((node.point.x, node.point.y))
-            elif node.has_arc:
-                arc = node.arc
-                samples.extend([(arc.start.x, arc.start.y),
-                                (arc.mid.x, arc.mid.y),
-                                (arc.end.x, arc.end.y)])
-        samples.extend(ring_pts)
-        if len(ring_pts) >= 3:
+        samples.extend(ring)
+        if len(ring) >= 3:
             # Include edge midpoints so a regular polygon is not mistaken
             # for a circle just because its vertices lie on the rim.
-            for a, b in zip(ring_pts, ring_pts[1:] + ring_pts[:1]):
+            for a, b in zip(ring, list(ring[1:]) + [ring[0]]):
                 samples.append(((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0))
-    return samples, bbox
+    return samples, bbox, (rings if rings else None)
+
+
+def _chain_closed_loops(edges: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]]:
+    """Chain connected segment/arc polylines into closed polygon rings."""
+    remaining = [list(edge) for edge in edges if len(edge) >= 2]
+    loops: list[list[tuple[float, float]]] = []
+    while remaining:
+        chain = remaining.pop(0)
+        extended = True
+        while extended:
+            extended = False
+            for idx, edge in enumerate(remaining):
+                if _close_points(chain[-1], edge[0]):
+                    chain = chain + edge[1:]
+                elif _close_points(chain[-1], edge[-1]):
+                    chain = chain + edge[-2::-1]
+                elif _close_points(chain[0], edge[-1]):
+                    chain = edge[:-1] + chain
+                elif _close_points(chain[0], edge[0]):
+                    chain = edge[:0:-1] + chain
+                else:
+                    continue
+                remaining.pop(idx)
+                extended = True
+                break
+        if len(chain) >= 4 and _close_points(chain[0], chain[-1]):
+            ring = chain[:-1]
+            if len(ring) >= 3 and abs(_ring_area(ring)) > 1.0:
+                loops.append(ring)
+    return loops
 
 
 def _item_geometry(item, board=None):
-    """Return (samples, bbox, is_circle) for a selected item, or None.
+    """Return (samples, bbox, is_circle, polygons, edge) for a selected item.
 
+    ``polygons`` is a list of ``[outer_ring, *hole_rings]`` polygons for
+    polygon/zone items; ``edge`` is the sampled polyline of a segment/arc
+    so connected outline pieces can be chained into closed rings.
     Bounding boxes are computed from the item geometry (not the stroke
     width) so the generated curve fills the outline itself.
     """
@@ -86,7 +167,7 @@ def _item_geometry(item, board=None):
         x0, x1 = sorted((item.top_left.x, item.bottom_right.x))
         y0, y1 = sorted((item.top_left.y, item.bottom_right.y))
         samples = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        return samples, (x0, y0, x1, y1), False
+        return samples, (x0, y0, x1, y1), False, None, None
 
     if isinstance(item, BoardCircle):
         c = item.center
@@ -94,15 +175,20 @@ def _item_geometry(item, board=None):
         bbox = (c.x - r, c.y - r, c.x + r, c.y + r)
         samples = [(c.x + r, c.y), (c.x - r, c.y),
                    (c.x, c.y + r), (c.x, c.y - r)]
-        return samples, bbox, True
+        return samples, bbox, True, None, None
 
     if isinstance(item, BoardSegment):
         s, e = item.start, item.end
+        edge = [(float(s.x), float(s.y)), (float(e.x), float(e.y))]
         samples = [(s.x, s.y), (e.x, e.y)]
         bbox = (min(s.x, e.x), min(s.y, e.y), max(s.x, e.x), max(s.y, e.y))
-        return samples, bbox, False
+        return samples, bbox, False, None, edge
 
     if isinstance(item, BoardArc):
+        edge = geom.SpaceFillingCurveMethods.sample_arc(
+            (item.start.x, item.start.y),
+            (item.mid.x, item.mid.y),
+            (item.end.x, item.end.y))
         samples = [(item.start.x, item.start.y), (item.mid.x, item.mid.y),
                    (item.end.x, item.end.y)]
         try:
@@ -110,34 +196,40 @@ def _item_geometry(item, board=None):
             bbox = (box.pos.x, box.pos.y,
                     box.pos.x + box.size.x, box.pos.y + box.size.y)
         except Exception:
-            xs = [p[0] for p in samples]
-            ys = [p[1] for p in samples]
+            xs = [p[0] for p in edge]
+            ys = [p[1] for p in edge]
             bbox = (min(xs), min(ys), max(xs), max(ys))
-        return samples, bbox, False
+        return samples, bbox, False, None, edge
 
     if isinstance(item, BoardPolygon):
         samples: list[tuple[float, float]] = []
         boxes = []
+        polygons = []
         for poly in item.polygons:
-            s, b = _polygon_geometry(poly)
+            s, b, p = _polygon_geometry(poly)
             samples.extend(s)
             boxes.append(b)
+            if p:
+                polygons.append(p)
         if not boxes:
             return None
-        return samples, _merge_boxes(boxes), False
+        return samples, _merge_boxes(boxes), False, (polygons or None), None
 
     if isinstance(item, Zone):
         samples = []
         boxes = []
+        polygons = []
         try:
             for poly_proto in item.proto.outline.polygons:
-                s, b = _polygon_geometry(PolygonWithHoles(proto_ref=poly_proto))
+                s, b, p = _polygon_geometry(PolygonWithHoles(proto_ref=poly_proto))
                 samples.extend(s)
                 boxes.append(b)
+                if p:
+                    polygons.append(p)
         except Exception:
             boxes = []
         if boxes:
-            return samples, _merge_boxes(boxes), False
+            return samples, _merge_boxes(boxes), False, (polygons or None), None
 
     # Fallback for other graphic shapes (e.g. beziers): KiCad's own bbox.
     if board is not None:
@@ -149,7 +241,7 @@ def _item_geometry(item, board=None):
             bbox = (box.pos.x, box.pos.y,
                     box.pos.x + box.size.x, box.pos.y + box.size.y)
             if bbox[2] > bbox[0] and bbox[3] > bbox[1]:
-                return [], bbox, False
+                return [], bbox, False, None, None
     return None
 
 
@@ -165,7 +257,8 @@ def _is_round_outline(samples, min_x, min_y, max_x, max_y) -> bool:
                for x, y in samples)
 
 
-def _classify_region(samples, bbox, circle_hint: bool = False) -> dict:
+def _classify_region(samples, bbox, circle_hint: bool = False,
+                     polygons=None) -> dict:
     min_x, min_y, max_x, max_y = bbox
     w = max_x - min_x
     h = max_y - min_y
@@ -183,7 +276,14 @@ def _classify_region(samples, bbox, circle_hint: bool = False) -> dict:
         shape = SHAPE_RECTANGLE
         size = int(round(w))
         height = int(round(h))
-    return {
+    if polygons and shape in (SHAPE_SQUARE, SHAPE_RECTANGLE):
+        bbox_area = w * h
+        area = sum(_polygon_area(p) for p in polygons)
+        if bbox_area > 0 and area < bbox_area * (1.0 - _AREA_TOLERANCE):
+            shape = SHAPE_POLYGON
+            size = int(round(w))
+            height = int(round(h))
+    region = {
         'shape': shape,
         'size_nm': max(1, size),
         'height_nm': max(1, height),
@@ -191,12 +291,23 @@ def _classify_region(samples, bbox, circle_hint: bool = False) -> dict:
                  int(round(max_x)), int(round(max_y))),
         'label': SHAPE_NAMES[shape],
     }
+    if shape == SHAPE_POLYGON and polygons:
+        region['polygons'] = polygons
+    return region
 
 
 def region_from_selection(items, board=None) -> dict:
-    """Fit a curve contour (Square / Circle / Rectangle) to selected items."""
+    """Fit a curve contour to the selected items.
+
+    The contour is Square, Circle, Rectangle, or Polygon when the selected
+    outline has a non-rectangular / non-circular shape (triangle, L-shape,
+    polygon with holes, ...); for Polygon the returned region carries the
+    ``polygons`` rings used to clip the generated curve.
+    """
     samples: list[tuple[float, float]] = []
     boxes = []
+    polygons: list = []
+    edges: list = []
     supported = 0
     all_circles = True
     for item in items:
@@ -204,16 +315,23 @@ def region_from_selection(items, board=None) -> dict:
         if geo is None:
             all_circles = False
             continue
-        item_samples, bbox, is_circle = geo
+        item_samples, bbox, is_circle, item_polygons, edge = geo
         supported += 1
         samples.extend(item_samples)
         boxes.append(bbox)
+        if item_polygons:
+            polygons.extend(item_polygons)
+        if edge:
+            edges.append(edge)
         if not is_circle:
             all_circles = False
     if not boxes:
         raise ValueError(_t('error.no_selection'))
+    for loop in _chain_closed_loops(edges):
+        polygons.append([loop])
     region = _classify_region(samples, _merge_boxes(boxes),
-                              circle_hint=all_circles and supported > 0)
+                              circle_hint=all_circles and supported > 0,
+                              polygons=polygons or None)
     region['items'] = supported
     return region
 
@@ -311,15 +429,29 @@ class KiCad11Session:
         proto.shape.segment.end.CopyFrom(_vec_nm(*p1))
         return BoardSegment(proto=proto)
 
-    def draw_curve(self, points: Sequence[tuple[int, int]],
+    @staticmethod
+    def _normalize_polylines(points) -> list[list[tuple[int, int]]]:
+        """Accept either a single point list or a list of polylines."""
+        if not points:
+            return []
+        first = points[0]
+        if first and isinstance(first[0], (int, float)):
+            return [list(points)]
+        return [list(pl) for pl in points if len(pl) >= 2]
+
+    def draw_curve(self, points: Sequence,
                    width_mm: float, kind: int, layer: int,
                    group_name: str = 'Space-Filling Curve') -> dict:
         """Create all curve segments in a single undo commit, grouped together.
 
         kind: 0=Track, 1=Graphic line
-        points: nanometre coordinates from space_filling_curve_geom.generate_points
+        points: a flat point list or a list of polylines (nanometre
+                coordinates from space_filling_curve_geom.generate_polylines)
         """
-        if len(points) < 2:
+        polylines = self._normalize_polylines(points)
+        pairs = [(pl[i], pl[i + 1])
+                 for pl in polylines for i in range(len(pl) - 1)]
+        if not pairs:
             raise ValueError(_t('error.too_few_points'))
         width_nm = max(1, int(round(width_mm * NM_PER_MM)))
 
@@ -327,12 +459,11 @@ class KiCad11Session:
             created_ids: list[str] = []
             commit = self.board.begin_commit()
             try:
-                for offset in range(0, len(points) - 1, BATCH_SIZE):
-                    batch_end = min(offset + BATCH_SIZE, len(points) - 1)
+                for offset in range(0, len(pairs), BATCH_SIZE):
+                    batch = pairs[offset:offset + BATCH_SIZE]
                     items = [
-                        self._make_item(points[i], points[i + 1],
-                                        width_nm, layer, kind)
-                        for i in range(offset, batch_end)
+                        self._make_item(p0, p1, width_nm, layer, kind)
+                        for p0, p1 in batch
                     ]
                     created = self.board.create_items(items)
                     created_ids.extend(item.id.value for item in created)

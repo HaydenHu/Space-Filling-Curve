@@ -50,6 +50,7 @@ def main() -> int:
         sess = types.SimpleNamespace(
             board=board,
             _make_item=ipc.KiCad11Session._make_item,
+            _normalize_polylines=ipc.KiCad11Session._normalize_polylines,
             call=lambda fn, *args, **kwargs: fn(*args, **kwargs),
         )
         choices = ipc.KiCad11Session.layer_choices(sess)

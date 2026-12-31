@@ -54,6 +54,7 @@ class TestIpcProto(unittest.TestCase):
         self.sess = types.SimpleNamespace(
             board=self.board,
             _make_item=ipc.KiCad11Session._make_item,
+            _normalize_polylines=ipc.KiCad11Session._normalize_polylines,
             call=lambda fn, *args, **kwargs: fn(*args, **kwargs),
         )
         self.points = geom.SpaceFillingCurveMethods.generate_points(0, 0, 20_000_000, 20_000_000, 3)
@@ -101,6 +102,20 @@ class TestIpcProto(unittest.TestCase):
         self.assertEqual(choices[0][1], 'F.Cu')
         self.assertIn('B.Cu', [name for _, name in choices])
 
+    def test_draw_curve_accepts_multiple_polylines(self):
+        polylines = [[(0, 0), (10_000_000, 0), (10_000_000, 10_000_000)],
+                     [(100_000_000, 0), (110_000_000, 0)]]
+        res = ipc.KiCad11Session.draw_curve(
+            self.sess, polylines, 0.2, 0,
+            board_types_pb2.BoardLayer.Value('BL_F_Cu'))
+        self.assertEqual(res['segments'], 3)
+        tracks = [i for i in self.board.created if isinstance(i, Track)]
+        self.assertEqual(len(tracks), 3)
+        self.assertEqual((tracks[2].start.x, tracks[2].start.y),
+                         (100_000_000, 0))
+        self.assertEqual((tracks[2].end.x, tracks[2].end.y),
+                         (110_000_000, 0))
+
 
 MM = 1_000_000
 
@@ -147,6 +162,19 @@ def make_polygon(points, layer='BL_Edge_Cuts'):
     poly.outline.closed = True
     for x, y in points:
         poly.outline.nodes.add().point.CopyFrom(Vector2.from_xy(x, y).proto)
+    return BoardPolygon(proto=proto)
+
+
+def make_polygon_with_hole(outer, hole, layer='BL_Edge_Cuts'):
+    proto = _graphic_proto(layer)
+    poly = proto.shape.polygon.polygons.add()
+    poly.outline.closed = True
+    for x, y in outer:
+        poly.outline.nodes.add().point.CopyFrom(Vector2.from_xy(x, y).proto)
+    hole_line = poly.holes.add()
+    hole_line.closed = True
+    for x, y in hole:
+        hole_line.nodes.add().point.CopyFrom(Vector2.from_xy(x, y).proto)
     return BoardPolygon(proto=proto)
 
 
@@ -264,6 +292,86 @@ class TestSelectionRegion(unittest.TestCase):
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
         self.assertEqual((min(xs), min(ys), max(xs), max(ys)), region['bbox'])
+
+    def test_triangle_polygon_region(self):
+        pts = [(0, 0), (40 * MM, 0), (0, 40 * MM)]
+        region = self._region([make_polygon(pts)])
+        self.assertEqual(region['shape'], ipc.SHAPE_POLYGON)
+        self.assertEqual(region['label'], 'Polygon')
+        self.assertEqual(region['bbox'], (0, 0, 40 * MM, 40 * MM))
+        self.assertEqual(region['size_nm'], 40 * MM)
+        self.assertEqual(region['height_nm'], 40 * MM)
+        self.assertIn('polygons', region)
+        self.assertEqual(len(region['polygons']), 1)
+        self.assertEqual(len(region['polygons'][0]), 1)
+        self.assertEqual(len(region['polygons'][0][0]), 3)
+
+    def test_diamond_polygon_region(self):
+        pts = [(20 * MM, 0), (40 * MM, 20 * MM),
+               (20 * MM, 40 * MM), (0, 20 * MM)]
+        region = self._region([make_polygon(pts)])
+        self.assertEqual(region['shape'], ipc.SHAPE_POLYGON)
+        self.assertIn('polygons', region)
+        self.assertEqual(len(region['polygons'][0][0]), 4)
+
+    def test_triangle_outline_from_segments_region(self):
+        items = [make_segment(0, 0, 40 * MM, 0),
+                 make_segment(40 * MM, 0, 0, 40 * MM),
+                 make_segment(0, 40 * MM, 0, 0)]
+        region = self._region(items)
+        self.assertEqual(region['shape'], ipc.SHAPE_POLYGON)
+        self.assertEqual(region['items'], 3)
+        self.assertEqual(len(region['polygons'][0][0]), 3)
+
+    def test_l_shape_zone_region(self):
+        pts = [(0, 0), (40 * MM, 0), (40 * MM, 10 * MM),
+               (10 * MM, 10 * MM), (10 * MM, 40 * MM), (0, 40 * MM)]
+        region = self._region([make_zone(pts)])
+        self.assertEqual(region['shape'], ipc.SHAPE_POLYGON)
+        self.assertEqual(region['bbox'], (0, 0, 40 * MM, 40 * MM))
+        self.assertEqual(len(region['polygons'][0][0]), 6)
+
+    def test_polygon_with_hole_region(self):
+        outer = [(0, 0), (40 * MM, 0), (40 * MM, 40 * MM), (0, 40 * MM)]
+        hole = [(15 * MM, 15 * MM), (25 * MM, 15 * MM),
+                (25 * MM, 25 * MM), (15 * MM, 25 * MM)]
+        region = self._region([make_polygon_with_hole(outer, hole)])
+        self.assertEqual(region['shape'], ipc.SHAPE_POLYGON)
+        self.assertEqual(len(region['polygons'][0]), 2)
+        self.assertEqual(len(region['polygons'][0][1]), 4)
+
+    def test_polygon_region_points_stay_inside(self):
+        pts = [(0, 0), (40 * MM, 0), (0, 40 * MM)]
+        region = self._region([make_polygon(pts)])
+        polylines = geom.SpaceFillingCurveMethods.generate_polylines(
+            0, region['shape'], region['size_nm'], region['height_nm'], 4,
+            fit_bbox_nm=region['bbox'],
+            clip_polygons_nm=region.get('polygons'))
+        self.assertTrue(polylines)
+        segments = 0
+        for pl in polylines:
+            segments += len(pl) - 1
+            for x, y in pl:
+                self.assertGreaterEqual(x, -2)
+                self.assertGreaterEqual(y, -2)
+                self.assertLessEqual(x + y, 40 * MM + 2)
+        self.assertGreater(segments, 10)
+        self.assertLess(segments, 256)
+
+    def test_l_shape_region_points_avoid_notch(self):
+        pts = [(0, 0), (40 * MM, 0), (40 * MM, 10 * MM),
+               (10 * MM, 10 * MM), (10 * MM, 40 * MM), (0, 40 * MM)]
+        region = self._region([make_zone(pts)])
+        polylines = geom.SpaceFillingCurveMethods.generate_polylines(
+            0, region['shape'], region['size_nm'], region['height_nm'], 4,
+            fit_bbox_nm=region['bbox'],
+            clip_polygons_nm=region.get('polygons'))
+        self.assertTrue(polylines)
+        for pl in polylines:
+            for a, b in zip(pl, pl[1:]):
+                mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+                in_notch = mx > 10 * MM and my > 10 * MM
+                self.assertFalse(in_notch, (a, b))
 
 
 if __name__ == '__main__':

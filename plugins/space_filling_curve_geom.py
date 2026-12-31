@@ -10,6 +10,11 @@ from typing import Iterable, Sequence
 
 Point = tuple[int, int]
 
+SHAPE_SQUARE = 0
+SHAPE_CIRCLE = 1
+SHAPE_RECTANGLE = 2
+SHAPE_POLYGON = 3
+
 
 class SpaceFillingCurveMethods:
     """Curve generators and outer-contour mappings (square / circle / rectangle)."""
@@ -168,19 +173,164 @@ class SpaceFillingCurveMethods:
     # ------------------------------------------------------------------
     # Unified entry point
     # ------------------------------------------------------------------
+    @staticmethod
+    def sample_arc(start, mid, end,
+                   max_step_deg: float = 15.0) -> list[tuple[float, float]]:
+        """Sample the circular arc through ``start``, ``mid`` and ``end``."""
+        ax, ay = float(start[0]), float(start[1])
+        bx, by = float(mid[0]), float(mid[1])
+        cx, cy = float(end[0]), float(end[1])
+        d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+        if abs(d) < 1e-9:
+            return [(ax, ay), (bx, by), (cx, cy)]
+        a2 = ax * ax + ay * ay
+        b2 = bx * bx + by * by
+        c2 = cx * cx + cy * cy
+        ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+        uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+        r = math.hypot(ax - ux, ay - uy)
+        if r < 1e-9:
+            return [(ax, ay), (cx, cy)]
+        a0 = math.atan2(ay - uy, ax - ux)
+        am = math.atan2(by - uy, bx - ux)
+        a1 = math.atan2(cy - uy, cx - ux)
+        sweep = (a1 - a0) % (2.0 * math.pi)
+        if (am - a0) % (2.0 * math.pi) > sweep:
+            sweep -= 2.0 * math.pi
+        steps = max(1, int(math.ceil(
+            abs(sweep) / math.radians(max(1.0, max_step_deg)))))
+        return [(ux + r * math.cos(a0 + sweep * i / steps),
+                 uy + r * math.sin(a0 + sweep * i / steps))
+                for i in range(steps + 1)]
+
+    @staticmethod
+    def _point_in_ring(x: float, y: float, ring, eps: float = 1e-3) -> bool:
+        """Even-odd point-in-ring test; points on the boundary count inside."""
+        n = len(ring)
+        if n < 3:
+            return False
+        inside = False
+        for i in range(n):
+            ax, ay = ring[i]
+            bx, by = ring[(i + 1) % n]
+            ex, ey = bx - ax, by - ay
+            edge_len = math.hypot(ex, ey)
+            if edge_len <= 0.0:
+                continue
+            cross = ex * (y - ay) - ey * (x - ax)
+            if abs(cross) <= eps * edge_len:
+                dot = (x - ax) * ex + (y - ay) * ey
+                if -eps * edge_len <= dot <= edge_len * (edge_len + eps):
+                    return True
+            if (ay > y) != (by > y):
+                x_int = ax + (y - ay) * ex / ey
+                if x_int > x:
+                    inside = not inside
+        return inside
+
     @classmethod
-    def generate_points(cls, curve_type: int, shape: int,
-                        size_nm: int, height_nm: int,
-                        order: int, corner_radius_nm: int = 0,
-                        fit_bbox_nm: tuple[int, int, int, int] | None = None) -> list[Point]:
-        """Return rounded nanometre coordinates for the requested curve.
+    def point_in_polygons(cls, x: float, y: float, polygons) -> bool:
+        """Return True when (x, y) lies inside one polygon (outer, holes)."""
+        for polygon in polygons:
+            if not polygon:
+                continue
+            if not cls._point_in_ring(x, y, polygon[0]):
+                continue
+            if any(cls._point_in_ring(x, y, hole) for hole in polygon[1:]):
+                continue
+            return True
+        return False
+
+    @classmethod
+    def clip_polyline(cls, points: Sequence[Point], polygons) -> list[list[Point]]:
+        """Clip a polyline to the union of polygons (outer rings and holes).
+
+        ``polygons`` is a sequence of polygons; each polygon is a sequence of
+        rings ``[outer, hole1, ...]`` where a ring is a closed list of (x, y)
+        coordinates.  Segments are split at every polygon-boundary crossing
+        and only the pieces inside the polygons are kept, returning one or
+        more continuous polylines.
+        """
+        if not points:
+            return []
+        rings = [ring for polygon in polygons for ring in polygon
+                 if len(ring) >= 3]
+        if not rings:
+            return [list(points)]
+        polylines: list[list[Point]] = []
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            dx = float(x1 - x0)
+            dy = float(y1 - y0)
+            seg_len2 = dx * dx + dy * dy
+            if seg_len2 <= 0.0:
+                continue
+            seg_len = math.sqrt(seg_len2)
+            cuts = [0.0, 1.0]
+            for ring in rings:
+                n = len(ring)
+                for i in range(n):
+                    ax, ay = ring[i]
+                    bx, by = ring[(i + 1) % n]
+                    ex, ey = bx - ax, by - ay
+                    denom = dx * ey - dy * ex
+                    off_x = ax - x0
+                    off_y = ay - y0
+                    if abs(denom) > 1e-9:
+                        t = (off_x * ey - off_y * ex) / denom
+                        u = (off_x * dy - off_y * dx) / denom
+                        if -1e-9 <= t <= 1.0 + 1e-9 and -1e-9 <= u <= 1.0 + 1e-9:
+                            cuts.append(min(1.0, max(0.0, t)))
+                    else:
+                        edge_len = math.hypot(ex, ey)
+                        if edge_len <= 0.0:
+                            continue
+                        # Collinear overlap: split at the ring's vertices.
+                        if abs(off_x * dy - off_y * dx) <= 1e-3 * seg_len:
+                            for px, py in ((ax, ay), (bx, by)):
+                                t = ((px - x0) * dx + (py - y0) * dy) / seg_len2
+                                if 1e-9 < t < 1.0 - 1e-9:
+                                    cuts.append(t)
+            cuts.sort()
+            unique: list[float] = []
+            for t in cuts:
+                if not unique or t - unique[-1] > 1e-9:
+                    unique.append(t)
+            for t0, t1 in zip(unique, unique[1:]):
+                if t1 - t0 <= 1e-12:
+                    continue
+                tm = (t0 + t1) / 2.0
+                if not cls.point_in_polygons(x0 + dx * tm, y0 + dy * tm, polygons):
+                    continue
+                p0 = (int(round(x0 + dx * t0)), int(round(y0 + dy * t0)))
+                p1 = (int(round(x0 + dx * t1)), int(round(y0 + dy * t1)))
+                if p0 == p1:
+                    continue
+                if polylines and polylines[-1][-1] == p0:
+                    polylines[-1].append(p1)
+                elif polylines and polylines[-1][-1] == p1:
+                    polylines[-1].append(p0)
+                else:
+                    polylines.append([p0, p1])
+        return polylines
+
+    # ------------------------------------------------------------------
+    # Unified entry points
+    # ------------------------------------------------------------------
+    @classmethod
+    def generate_polylines(cls, curve_type: int, shape: int,
+                           size_nm: int, height_nm: int,
+                           order: int, corner_radius_nm: int = 0,
+                           fit_bbox_nm: tuple[int, int, int, int] | None = None,
+                           clip_polygons_nm=None) -> list[list[Point]]:
+        """Return one or more polylines (rounded nm coordinates).
 
         curve_type:       0=Hilbert, 1=Moore, 2=Peano
-        shape:            0=Square, 1=Circle, 2=Rectangle
+        shape:            0=Square, 1=Circle, 2=Rectangle,
+                          3=Polygon (bounding box + clipping)
         corner_radius_nm: desired fillet radius at every turn (0 = sharp)
-        fit_bbox_nm:      optional (min_x, min_y, max_x, max_y) target region;
-                          when given, the generated curve is rescaled so its
-                          bounding box matches this region exactly
+        fit_bbox_nm:      optional (min_x, min_y, max_x, max_y) target region
+        clip_polygons_nm: optional sequence of polygons ``[outer, holes...]``
+                          that the curve is clipped to (used for Polygon)
         """
         if size_nm <= 0 or order < 1:
             return []
@@ -193,20 +343,40 @@ class SpaceFillingCurveMethods:
         else:
             return []
 
-        if shape == 1:
+        if shape == SHAPE_CIRCLE:
             raw = cls.square_to_disk(raw)
-        elif shape == 2:
+        elif shape in (SHAPE_RECTANGLE, SHAPE_POLYGON):
             height = height_nm if height_nm > 0 else size_nm
             raw = [(xi, yi * height / size_nm) for xi, yi in raw]
         if fit_bbox_nm is not None:
             raw = cls.fit_to_bbox(raw, fit_bbox_nm)
 
         pts: list[Point] = [(int(round(x)), int(round(y))) for x, y in raw]
-        # Remove zero-length segments produced by rounding / degenerate orders.
         pts = cls.deduplicate(pts)
+        if clip_polygons_nm:
+            polylines = cls.clip_polyline(pts, clip_polygons_nm)
+        else:
+            polylines = [pts] if len(pts) >= 2 else []
         if corner_radius_nm and corner_radius_nm > 0:
-            pts = cls.deduplicate(cls.round_corners(pts, corner_radius_nm))
-        return pts
+            polylines = [cls.round_corners(pl, corner_radius_nm)
+                         for pl in polylines]
+        result: list[list[Point]] = []
+        for pl in polylines:
+            pl = cls.deduplicate(pl)
+            if len(pl) >= 2:
+                result.append(pl)
+        return result
+
+    @classmethod
+    def generate_points(cls, curve_type: int, shape: int,
+                        size_nm: int, height_nm: int,
+                        order: int, corner_radius_nm: int = 0,
+                        fit_bbox_nm: tuple[int, int, int, int] | None = None) -> list[Point]:
+        """Return a single rounded polyline (no polygon clipping)."""
+        polylines = cls.generate_polylines(
+            curve_type, shape, size_nm, height_nm, order,
+            corner_radius_nm=corner_radius_nm, fit_bbox_nm=fit_bbox_nm)
+        return polylines[0] if polylines else []
 
     @staticmethod
     def fit_to_bbox(points: Iterable[tuple[float, float]],

@@ -13,7 +13,8 @@ from space_filling_curve_ipc import NM_PER_MM, PLUGIN_VERSION
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMAGES_DIR = os.path.join(HERE, 'images')
-SHAPE_KEYS = ('shape.square', 'shape.circle', 'shape.rectangle')
+SHAPE_KEYS = ('shape.square', 'shape.circle', 'shape.rectangle',
+              'shape.polygon')
 
 
 def _find_icon() -> str | None:
@@ -36,6 +37,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
         self._busy = False
         self._fit_bbox = None
         self._fit_state = None
+        self._fit_polygons = None
         icon = _find_icon()
         if icon:
             self.SetIcon(wx.Icon(icon, wx.BITMAP_TYPE_PNG))
@@ -76,7 +78,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
 
         self.shape_combo = wx.ComboBox(
             self, choices=[t('shape.square'), t('shape.circle'),
-                           t('shape.rectangle')],
+                           t('shape.rectangle'), t('shape.polygon')],
             style=wx.CB_READONLY)
         self.shape_combo.SetSelection(0)
         _add_row(t('label.shape'), self.shape_combo)
@@ -145,7 +147,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
 
     @staticmethod
     def _preview_bitmap(shape: int, curve_type: int) -> wx.Bitmap:
-        if shape == 2:  # Rectangle uses the square preview
+        if shape in (2, 3):  # Rectangle / Polygon use the square preview
             shape = 0
         path = os.path.join(IMAGES_DIR, f'curve_{shape}_{curve_type}.png')
         if not os.path.isfile(path):
@@ -173,9 +175,9 @@ class SpaceFillingCurveDialog(wx.Dialog):
         pass
 
     def OnShapeChanged(self, event):
-        self.set_curve_image(self.shape_combo.GetSelection(),
-                             self.type_combo.GetSelection())
-        self.height_spin.Enable(self.shape_combo.GetSelection() == 2)
+        selection = self.shape_combo.GetSelection()
+        self.set_curve_image(selection, self.type_combo.GetSelection())
+        self.height_spin.Enable(selection in (2, 3))
 
     def OnTypeChanged(self, event):
         self.set_curve_image(self.shape_combo.GetSelection(),
@@ -196,8 +198,11 @@ class SpaceFillingCurveDialog(wx.Dialog):
         if self._fit_bbox is None or self._fit_state is None:
             return False
         shape, size_mm, height_mm = self._fit_state
-        return (self.shape_combo.GetSelection() == shape
-                and abs(self.size_spin.GetValue() - size_mm) < 1e-6
+        if self.shape_combo.GetSelection() != shape:
+            return False
+        if shape == 3 and self._fit_polygons is None:
+            return False
+        return (abs(self.size_spin.GetValue() - size_mm) < 1e-6
                 and abs(self.height_spin.GetValue() - height_mm) < 1e-6)
 
     def _apply_region(self, region: dict) -> None:
@@ -205,27 +210,29 @@ class SpaceFillingCurveDialog(wx.Dialog):
         min_x, min_y, max_x, max_y = region['bbox']
         width_mm = (max_x - min_x) / NM_PER_MM
         height_mm = (max_y - min_y) / NM_PER_MM
-        if shape == 2:
+        if shape in (2, 3):
             size_mm, height_value = width_mm, height_mm
         else:
             size_mm = height_value = (width_mm + height_mm) / 2.0
         self.shape_combo.SetSelection(shape)
         self.size_spin.SetValue(min(size_mm, self.size_spin.GetMax()))
         self.height_spin.SetValue(min(height_value, self.height_spin.GetMax()))
-        self.height_spin.Enable(shape == 2)
+        self.height_spin.Enable(shape in (2, 3))
         self.set_curve_image(shape, self.type_combo.GetSelection())
         self._fit_bbox = tuple(region['bbox'])
+        self._fit_polygons = region.get('polygons') if shape == 3 else None
         self._fit_state = (shape, self.size_spin.GetValue(),
                            self.height_spin.GetValue())
         self.Layout()
 
     @staticmethod
-    def _region_points(region: dict, params: dict) -> list[tuple[int, int]]:
-        return geom.SpaceFillingCurveMethods.generate_points(
+    def _region_points(region: dict, params: dict) -> list:
+        return geom.SpaceFillingCurveMethods.generate_polylines(
             params['curve_type'], region['shape'], region['size_nm'],
             region['height_nm'], params['order'],
             corner_radius_nm=params['corner_radius_nm'],
-            fit_bbox_nm=region['bbox'])
+            fit_bbox_nm=region['bbox'],
+            clip_polygons_nm=region.get('polygons'))
 
     def OnAutoSelection(self, event):
         if self._busy:
@@ -297,6 +304,12 @@ class SpaceFillingCurveDialog(wx.Dialog):
             wx.MessageBox(t('warn.size_width'),
                           t('app.title'), wx.OK | wx.ICON_WARNING)
             return
+        shape = self.shape_combo.GetSelection()
+        if shape == 3 and not (self._fit_matches()
+                               and self._fit_polygons is not None):
+            wx.MessageBox(t('warn.polygon'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
+            return
         layer_index = self.layer_combo.GetSelection()
         layers = self.session.layer_choices()
         if layer_index < 0 or layer_index >= len(layers):
@@ -304,13 +317,16 @@ class SpaceFillingCurveDialog(wx.Dialog):
                           t('app.title'), wx.OK | wx.ICON_WARNING)
             return
         layer = layers[layer_index][0]
-        fit_bbox = self._fit_bbox if self._fit_matches() else None
-        if fit_bbox is None:
+        fit = self._fit_matches()
+        fit_bbox = self._fit_bbox if fit else None
+        clip_polygons = self._fit_polygons if (fit and shape == 3) else None
+        if not fit:
             self._fit_bbox = None
             self._fit_state = None
+            self._fit_polygons = None
         params = dict(
             curve_type=self.type_combo.GetSelection(),
-            shape=self.shape_combo.GetSelection(),
+            shape=shape,
             width_mm=width_mm,
             size_nm=int(round(size_mm * NM_PER_MM)),
             height_nm=int(round(height_mm * NM_PER_MM)),
@@ -319,6 +335,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
             kind=self.curve_combo.GetSelection(),
             layer=layer,
             fit_bbox_nm=fit_bbox,
+            clip_polygons_nm=clip_polygons,
         )
         self._set_busy(True)
         self.status_text.SetLabel(t('status.generating'))
@@ -327,11 +344,12 @@ class SpaceFillingCurveDialog(wx.Dialog):
 
     def _run(self, params: dict) -> None:
         try:
-            points = geom.SpaceFillingCurveMethods.generate_points(
+            points = geom.SpaceFillingCurveMethods.generate_polylines(
                 params['curve_type'], params['shape'],
                 params['size_nm'], params['height_nm'], params['order'],
                 corner_radius_nm=params['corner_radius_nm'],
-                fit_bbox_nm=params.get('fit_bbox_nm'))
+                fit_bbox_nm=params.get('fit_bbox_nm'),
+                clip_polygons_nm=params.get('clip_polygons_nm'))
             result = self.session.draw_curve(
                 points, params['width_mm'], params['kind'], params['layer'])
             wx.CallAfter(self._done, result, None)

@@ -129,6 +129,78 @@ class TestGeometry(unittest.TestCase):
         self.assertEqual(G.fit_to_bbox([], (0, 0, 10, 10)), [])
         self.assertEqual(G.fit_to_bbox([(5, 5)], (1, 2, 3, 4)), [(1.0, 2.0)])
 
+    def test_sample_arc_circle(self):
+        pts = G.sample_arc((10_000_000, 0), (0, 10_000_000),
+                           (-10_000_000, 0))
+        self.assertGreater(len(pts), 5)
+        self.assertAlmostEqual(pts[0][0], 10_000_000, delta=1)
+        self.assertAlmostEqual(pts[-1][0], -10_000_000, delta=1)
+        for x, y in pts:
+            self.assertAlmostEqual(math.hypot(x, y), 10_000_000, delta=10)
+
+    def test_sample_arc_collinear(self):
+        pts = G.sample_arc((0, 0), (5_000_000, 0), (10_000_000, 0))
+        self.assertEqual(pts, [(0.0, 0.0), (5_000_000.0, 0.0),
+                               (10_000_000.0, 0.0)])
+
+    def test_generate_polylines_matches_generate_points(self):
+        pts = G.generate_points(0, 0, 20_000_000, 20_000_000, 3)
+        polylines = G.generate_polylines(0, 0, 20_000_000, 20_000_000, 3)
+        self.assertEqual(len(polylines), 1)
+        self.assertEqual(polylines[0], pts)
+
+    def test_clip_polyline_to_triangle(self):
+        mm = 1_000_000
+        triangle = [[(0.0, 0.0), (40.0 * mm, 0.0), (0.0, 40.0 * mm)]]
+        polylines = G.generate_polylines(
+            0, 3, 40 * mm, 40 * mm, 4,
+            fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
+            clip_polygons_nm=[triangle])
+        self.assertTrue(polylines)
+        total = sum(len(pl) - 1 for pl in polylines)
+        self.assertLess(total, 16 ** 2)
+        self.assertGreater(total, 50)
+        self.assertGreater(len(polylines), 1)
+        for pl in polylines:
+            self.assertEqual(pl, G.deduplicate(pl))
+            for a, b in zip(pl, pl[1:]):
+                self.assertNotEqual(a, b)
+            for x, y in pl:
+                self.assertGreaterEqual(x, -2)
+                self.assertGreaterEqual(y, -2)
+                self.assertLessEqual(x + y, 40 * mm + 2)
+
+    def test_clip_polyline_with_hole(self):
+        mm = 1_000_000
+        outer = [(0.0, 0.0), (40.0 * mm, 0.0),
+                 (40.0 * mm, 40.0 * mm), (0.0, 40.0 * mm)]
+        hole = [(15.0 * mm, 15.0 * mm), (25.0 * mm, 15.0 * mm),
+                (25.0 * mm, 25.0 * mm), (15.0 * mm, 25.0 * mm)]
+        polylines = G.generate_polylines(
+            0, 3, 40 * mm, 40 * mm, 4,
+            fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
+            clip_polygons_nm=[[outer, hole]])
+        self.assertTrue(polylines)
+        for pl in polylines:
+            for a, b in zip(pl, pl[1:]):
+                mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+                inside_hole = (15 * mm < mx < 25 * mm
+                               and 15 * mm < my < 25 * mm)
+                self.assertFalse(inside_hole, (a, b))
+
+    def test_clip_polyline_with_rounded_corners(self):
+        mm = 1_000_000
+        triangle = [[(0.0, 0.0), (40.0 * mm, 0.0), (0.0, 40.0 * mm)]]
+        polylines = G.generate_polylines(
+            0, 3, 40 * mm, 40 * mm, 3, corner_radius_nm=500_000,
+            fit_bbox_nm=(0, 0, 40 * mm, 40 * mm),
+            clip_polygons_nm=[triangle])
+        self.assertTrue(polylines)
+        for pl in polylines:
+            self.assertEqual(pl, G.deduplicate(pl))
+            for x, y in pl:
+                self.assertLessEqual(x + y, 40 * mm + 2)
+
 
 if __name__ == '__main__':
     unittest.main()
