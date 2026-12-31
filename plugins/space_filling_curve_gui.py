@@ -23,7 +23,7 @@ _DEMO_POLYGONS = [[[
     (15 * _DEMO_MM, 15 * _DEMO_MM), (15 * _DEMO_MM, 40 * _DEMO_MM),
     (0, 40 * _DEMO_MM),
 ]]]
-_PREVIEW_PX = 240
+_PREVIEW_PX = 140
 
 
 def _find_icon() -> str | None:
@@ -155,7 +155,6 @@ class SpaceFillingCurveDialog(wx.Dialog):
         cus_sizer.Add(gs_cus, 0, wx.ALL | wx.EXPAND, 5)
         self.custom_hint = wx.StaticText(self.custom_page,
                                          label=t('info.custom_hint'))
-        self.custom_hint.Wrap(300)
         cus_sizer.Add(self.custom_hint, 0, wx.ALL | wx.EXPAND, 8)
         cus_sizer.AddStretchSpacer(1)
         self.custom_page.SetSizer(cus_sizer)
@@ -163,37 +162,35 @@ class SpaceFillingCurveDialog(wx.Dialog):
         content.Add(self.notebook, 1, wx.ALL | wx.EXPAND, 5)
         self.shape_bitmap = wx.StaticBitmap(
             self, bitmap=self._preview_bitmap(0, 0))
-        content.Add(self.shape_bitmap, 1, wx.ALL | wx.EXPAND, 5)
+        content.Add(self.shape_bitmap, 0, wx.ALL | wx.ALIGN_TOP, 5)
         main_sizer.Add(content, 1, wx.ALL | wx.EXPAND, 5)
 
-        # ---- Common output options ----
-        common = wx.BoxSizer(wx.HORIZONTAL)
+        # ---- Common output options (compact two-column grid) ----
+        common = wx.FlexGridSizer(rows=3, cols=2, hgap=8, vgap=4)
+        common.AddGrowableCol(1)
+
+        def _add_common(label, ctrl):
+            common.Add(wx.StaticText(self, label=label), 0,
+                       wx.ALIGN_CENTER_VERTICAL)
+            common.Add(ctrl, 1, wx.EXPAND)
+
         self.width_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=100, initial=1.0, inc=0.1)
-        common.Add(wx.StaticText(self, label=t('label.width')), 0,
-                   wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
-        common.Add(self.width_spin, 1,
-                   wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
+        _add_common(t('label.width'), self.width_spin)
 
         self.curve_combo = wx.ComboBox(
             self, choices=[t('kind.track'), t('kind.line')],
             style=wx.CB_READONLY)
         self.curve_combo.SetSelection(0)
-        common.Add(wx.StaticText(self, label=t('label.curve')), 0,
-                   wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
-        common.Add(self.curve_combo, 1,
-                   wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
+        _add_common(t('label.curve'), self.curve_combo)
 
         self.layer_combo = wx.ComboBox(self, choices=[], style=wx.CB_READONLY)
         for _, name in session.layer_choices():
             self.layer_combo.Append(name)
         if self.layer_combo.GetCount() > 0:
             self.layer_combo.SetSelection(0)
-        common.Add(wx.StaticText(self, label=t('label.layer')), 0,
-                   wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
-        common.Add(self.layer_combo, 1,
-                   wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
-        main_sizer.Add(common, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 6)
+        _add_common(t('label.layer'), self.layer_combo)
+        main_sizer.Add(common, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
 
         status_row = wx.BoxSizer(wx.HORIZONTAL)
         self.status_text = wx.StaticText(self, label=t('status.ready'))
@@ -215,7 +212,10 @@ class SpaceFillingCurveDialog(wx.Dialog):
 
         self.SetSizer(main_sizer)
         self.Fit()
-        self.SetMinSize(wx.Size(480, 520))
+        self.SetMinSize(wx.Size(360, 520))
+        width, height = self.GetSize()
+        if width > 440:
+            self.SetSize(wx.Size(440, max(height, 520)))
         self.Layout()
 
         self.order_spin.Bind(wx.EVT_TEXT, self.OnOrderChanged)
@@ -243,8 +243,11 @@ class SpaceFillingCurveDialog(wx.Dialog):
         if not os.path.isfile(path):
             path = os.path.join(IMAGES_DIR, 'curve_0_0.png')
         if os.path.isfile(path):
-            return wx.Image(path, wx.BITMAP_TYPE_ANY).ConvertToBitmap()
-        return wx.Bitmap(200, 200)
+            img = wx.Image(path, wx.BITMAP_TYPE_ANY)
+            img = img.Scale(_PREVIEW_PX, _PREVIEW_PX,
+                            wx.IMAGE_QUALITY_HIGH)
+            return img.ConvertToBitmap()
+        return wx.Bitmap(_PREVIEW_PX, _PREVIEW_PX)
 
     def set_curve_image(self, shape: int, curve_type: int) -> None:
         bmp = self._preview_bitmap(shape, curve_type)
@@ -306,7 +309,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
         dc = wx.MemoryDC(bmp)
         dc.SetBackground(wx.Brush(wx.Colour(255, 255, 255)))
         dc.Clear()
-        pad = 14
+        pad = 10
         scale = min((size - 2 * pad) / width, (size - 2 * pad) / height)
 
         def tf(p):

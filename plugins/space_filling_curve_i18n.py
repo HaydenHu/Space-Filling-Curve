@@ -36,9 +36,10 @@ _STRINGS: dict[str, dict[str, str]] = {
                                 'serpentine path (0 = no paired terminals).'),
         'tab.standard': 'Standard Curve',
         'tab.custom': 'Custom Shape',
-        'info.custom_hint': ('Select the board outline / polygon / zone on the '
-                             'PCB, then click "From Selection" below to generate '
-                             'the serpentine heating path inside it.'),
+        'info.custom_hint': ('Select a board outline / polygon /\n'
+                             'zone on the PCB, then click\n'
+                             '"From Selection" below to generate\n'
+                             'the serpentine path inside it.'),
         'tooltip.auto': ('Generate a curve fitted to the selected board outline or '
                          'shape on the PCB (Edge.Cuts lines, rectangle, circle, '
                          'polygon or zone).'),
@@ -97,8 +98,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         'tooltip.pad_spacing': '蛇形走线起点与终点焊盘的间距（0 表示不强制成对端子）。',
         'tab.standard': '标准曲线',
         'tab.custom': '自定义形状',
-        'info.custom_hint': ('请先在 PCB 中选中板框／多边形／铺铜区，'
-                             '再点击下方“从选区生成”，即可在其中生成蛇形加热走线。'),
+        'info.custom_hint': ('请先在 PCB 中选中板框／\n'
+                             '多边形／铺铜区，再点击下方\n'
+                             '“从选区生成”，即可在其中\n'
+                             '生成蛇形加热走线。'),
         'tooltip.auto': ('根据 PCB 中选中的板框或形状自动拟合生成曲线'
                          '（板框线、矩形、圆、多边形或铺铜区）。'),
         'button.from_selection': '从选区生成',
