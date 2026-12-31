@@ -1,17 +1,21 @@
 """Offline unit tests for the kipy IPC proto construction in draw_curve."""
 from __future__ import annotations
 
+import math
 import os
 import sys
 import types
 import unittest
+import uuid
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, 'plugins'))
 
 import space_filling_curve_geom as geom
 import space_filling_curve_ipc as ipc
-from kipy.board_types import BoardSegment, Group, Track
+from kipy.board_types import (BoardArc, BoardCircle, BoardPolygon,
+                              BoardRectangle, BoardSegment, Group, Track, Zone)
+from kipy.geometry import Vector2
 from kipy.proto.board import board_types_pb2
 
 
@@ -96,6 +100,170 @@ class TestIpcProto(unittest.TestCase):
         choices = ipc.KiCad11Session.layer_choices(self.sess)
         self.assertEqual(choices[0][1], 'F.Cu')
         self.assertIn('B.Cu', [name for _, name in choices])
+
+
+MM = 1_000_000
+
+
+def _graphic_proto(layer='BL_F_Cu'):
+    proto = board_types_pb2.BoardGraphicShape()
+    proto.id.value = str(uuid.uuid4())
+    proto.layer = board_types_pb2.BoardLayer.Value(layer)
+    return proto
+
+
+def make_rect(x0, y0, x1, y1, layer='BL_F_Cu'):
+    proto = _graphic_proto(layer)
+    proto.shape.rectangle.top_left.CopyFrom(Vector2.from_xy(x0, y0).proto)
+    proto.shape.rectangle.bottom_right.CopyFrom(Vector2.from_xy(x1, y1).proto)
+    return BoardRectangle(proto=proto)
+
+
+def make_circle(cx, cy, r, layer='BL_F_Cu'):
+    proto = _graphic_proto(layer)
+    proto.shape.circle.center.CopyFrom(Vector2.from_xy(cx, cy).proto)
+    proto.shape.circle.radius_point.CopyFrom(Vector2.from_xy(cx + r, cy).proto)
+    return BoardCircle(proto=proto)
+
+
+def make_segment(x0, y0, x1, y1, layer='BL_Edge_Cuts'):
+    proto = _graphic_proto(layer)
+    proto.shape.segment.start.CopyFrom(Vector2.from_xy(x0, y0).proto)
+    proto.shape.segment.end.CopyFrom(Vector2.from_xy(x1, y1).proto)
+    return BoardSegment(proto=proto)
+
+
+def make_arc(x0, y0, xm, ym, x1, y1, layer='BL_Edge_Cuts'):
+    proto = _graphic_proto(layer)
+    proto.shape.arc.start.CopyFrom(Vector2.from_xy(x0, y0).proto)
+    proto.shape.arc.mid.CopyFrom(Vector2.from_xy(xm, ym).proto)
+    proto.shape.arc.end.CopyFrom(Vector2.from_xy(x1, y1).proto)
+    return BoardArc(proto=proto)
+
+
+def make_polygon(points, layer='BL_Edge_Cuts'):
+    proto = _graphic_proto(layer)
+    poly = proto.shape.polygon.polygons.add()
+    poly.outline.closed = True
+    for x, y in points:
+        poly.outline.nodes.add().point.CopyFrom(Vector2.from_xy(x, y).proto)
+    return BoardPolygon(proto=proto)
+
+
+def make_zone(points):
+    proto = board_types_pb2.Zone()
+    proto.id.value = str(uuid.uuid4())
+    poly = proto.outline.polygons.add()
+    poly.outline.closed = True
+    for x, y in points:
+        poly.outline.nodes.add().point.CopyFrom(Vector2.from_xy(x, y).proto)
+    return Zone(proto=proto)
+
+
+class FakeSelectionBoard(FakeBoard):
+    def __init__(self, items):
+        super().__init__()
+        self.items = items
+        self.requested_types = None
+
+    def get_selection(self, types=None):
+        self.requested_types = types
+        return self.items
+
+
+class TestSelectionRegion(unittest.TestCase):
+    def _region(self, items):
+        return ipc.region_from_selection(items)
+
+    def test_rectangle_shape(self):
+        region = self._region([make_rect(10 * MM, 20 * MM, 50 * MM, 40 * MM)])
+        self.assertEqual(region['shape'], ipc.SHAPE_RECTANGLE)
+        self.assertEqual(region['size_nm'], 40 * MM)
+        self.assertEqual(region['height_nm'], 20 * MM)
+        self.assertEqual(region['bbox'], (10 * MM, 20 * MM, 50 * MM, 40 * MM))
+        self.assertEqual(region['label'], 'Rectangle')
+
+    def test_square_shape_uses_square_contour(self):
+        region = self._region([make_rect(-5 * MM, 3 * MM, 25 * MM, 33 * MM)])
+        self.assertEqual(region['shape'], ipc.SHAPE_SQUARE)
+        self.assertEqual(region['size_nm'], 30 * MM)
+        self.assertEqual(region['height_nm'], 30 * MM)
+
+    def test_square_outline_from_four_edge_segments(self):
+        s = 30 * MM
+        items = [
+            make_segment(0, 0, s, 0), make_segment(s, 0, s, s),
+            make_segment(s, s, 0, s), make_segment(0, s, 0, 0),
+        ]
+        region = self._region(items)
+        self.assertEqual(region['shape'], ipc.SHAPE_SQUARE)
+        self.assertEqual(region['size_nm'], s)
+        self.assertEqual(region['bbox'], (0, 0, s, s))
+        self.assertEqual(region['items'], 4)
+
+    def test_circle_item(self):
+        region = self._region([make_circle(20 * MM, 30 * MM, 10 * MM)])
+        self.assertEqual(region['shape'], ipc.SHAPE_CIRCLE)
+        self.assertEqual(region['size_nm'], 20 * MM)
+        self.assertEqual(region['height_nm'], 20 * MM)
+        self.assertEqual(region['bbox'], (10 * MM, 20 * MM, 30 * MM, 40 * MM))
+
+    def test_circle_polygon(self):
+        r = 12 * MM
+        pts = [(round(r * math.cos(2 * math.pi * i / 32)),
+                round(r * math.sin(2 * math.pi * i / 32))) for i in range(32)]
+        region = self._region([make_polygon(pts)])
+        self.assertEqual(region['shape'], ipc.SHAPE_CIRCLE)
+        self.assertAlmostEqual(region['size_nm'] / MM, 24.0, delta=0.05)
+
+    def test_square_polygon_is_not_circle(self):
+        s = 20 * MM
+        region = self._region([make_polygon([(0, 0), (s, 0), (s, s), (0, s)])])
+        self.assertEqual(region['shape'], ipc.SHAPE_SQUARE)
+
+    def test_circle_from_two_edge_arcs(self):
+        r = 10 * MM
+        items = [
+            make_arc(r, 0, 0, r, -r, 0),
+            make_arc(-r, 0, 0, -r, r, 0),
+        ]
+        region = self._region(items)
+        self.assertEqual(region['shape'], ipc.SHAPE_CIRCLE)
+        self.assertEqual(region['size_nm'], 2 * r)
+        self.assertEqual(region['bbox'], (-r, -r, r, r))
+
+    def test_zone_rectangle(self):
+        pts = [(0, 0), (50 * MM, 0), (50 * MM, 20 * MM), (0, 20 * MM)]
+        region = self._region([make_zone(pts)])
+        self.assertEqual(region['shape'], ipc.SHAPE_RECTANGLE)
+        self.assertEqual(region['size_nm'], 50 * MM)
+        self.assertEqual(region['height_nm'], 20 * MM)
+
+    def test_session_selected_region(self):
+        board = FakeSelectionBoard([make_circle(0, 0, 5 * MM)])
+        sess = types.SimpleNamespace(
+            board=board,
+            call=lambda fn, *args, **kwargs: fn(*args, **kwargs),
+        )
+        region = ipc.KiCad11Session.selected_region(sess)
+        self.assertEqual(region['shape'], ipc.SHAPE_CIRCLE)
+        self.assertEqual(region['size_nm'], 10 * MM)
+        self.assertEqual(board.requested_types, ipc.SELECTION_TYPES)
+
+    def test_empty_selection_raises(self):
+        with self.assertRaises(ValueError):
+            self._region([])
+        with self.assertRaises(ValueError):
+            self._region([object()])
+
+    def test_fitted_points_match_region(self):
+        region = self._region([make_rect(10 * MM, 5 * MM, 50 * MM, 25 * MM)])
+        pts = geom.SpaceFillingCurveMethods.generate_points(
+            0, region['shape'], region['size_nm'], region['height_nm'], 3,
+            fit_bbox_nm=region['bbox'])
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        self.assertEqual((min(xs), min(ys), max(xs), max(ys)), region['bbox'])
 
 
 if __name__ == '__main__':

@@ -95,6 +95,40 @@ class TestGeometry(unittest.TestCase):
                     self.assertGreaterEqual(y, min(ys) - 2)
                     self.assertLessEqual(y, max(ys) + 2)
 
+    def test_fit_bbox_exact_extents(self):
+        bbox = (10_000_000, 20_000_000, 50_000_000, 40_000_000)
+        for kind in range(3):
+            for shape in range(3):
+                pts = G.generate_points(kind, shape, 20_000_000, 20_000_000, 3,
+                                        fit_bbox_nm=bbox)
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+                self.assertEqual((min(xs), min(ys), max(xs), max(ys)), bbox,
+                                 (kind, shape))
+                for a, b in zip(pts, pts[1:]):
+                    self.assertNotEqual(a, b)
+
+    def test_fit_bbox_with_rounded_corners_stays_inside(self):
+        bbox = (0, 0, 40_000_000, 25_000_000)
+        for kind in range(3):
+            for shape in range(3):
+                pts = G.generate_points(kind, shape, 20_000_000, 20_000_000, 3,
+                                        corner_radius_nm=1_000_000,
+                                        fit_bbox_nm=bbox)
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+                self.assertGreaterEqual(min(xs), bbox[0])
+                self.assertLessEqual(max(xs), bbox[2])
+                self.assertGreaterEqual(min(ys), bbox[1])
+                self.assertLessEqual(max(ys), bbox[3])
+                self.assertGreater(max(xs) - min(xs), 0.9 * (bbox[2] - bbox[0]))
+                self.assertGreater(max(ys) - min(ys), 0.9 * (bbox[3] - bbox[1]))
+                self.assertEqual(pts, G.deduplicate(pts))
+
+    def test_fit_to_bbox_handles_degenerate_input(self):
+        self.assertEqual(G.fit_to_bbox([], (0, 0, 10, 10)), [])
+        self.assertEqual(G.fit_to_bbox([(5, 5)], (1, 2, 3, 4)), [(1.0, 2.0)])
+
 
 if __name__ == '__main__':
     unittest.main()

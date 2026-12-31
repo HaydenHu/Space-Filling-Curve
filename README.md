@@ -18,6 +18,8 @@ Install via KiCad Plugin and Content Manager (PCM) from the release package, or 
 - Curve types: Hilbert, Moore, Peano
 - Outer contours: Square, Circle, Rectangle
 - Optional rounded corners: fillet every turn with a configurable radius in mm (`0` = sharp corners)
+- Auto-fit: select a board outline (Edge.Cuts lines/arcs) or a graphic shape/zone on the PCB and click **From Selection** to generate the curve inside it; the dialog title shows the plugin version
+- Multilingual UI (English / 简体中文) that follows the system language automatically
 - Output: PCB Track or graphic Line, on a selectable PCB layer
 - All segments are created in one undo step and placed in a `Space-Filling Curve` group
 - Curve geometry is generated in a worker thread to keep the dialog responsive

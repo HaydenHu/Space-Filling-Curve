@@ -11,6 +11,8 @@ sys.path.insert(0, os.path.join(HERE, 'plugins'))
 
 import wx
 from space_filling_curve_gui import SpaceFillingCurveDialog
+from space_filling_curve_i18n import set_language
+from space_filling_curve_ipc import PLUGIN_VERSION
 
 
 class FakeSession:
@@ -21,15 +23,40 @@ class FakeSession:
         return {'segments': len(points) - 1, 'group': group_name, 'group_error': None}
 
 
+class AutoFakeSession(FakeSession):
+    def __init__(self):
+        self.drawn = None
+
+    def selected_region(self):
+        return {
+            'shape': 2,
+            'size_nm': 40_000_000,
+            'height_nm': 20_000_000,
+            'bbox': (10_000_000, 5_000_000, 50_000_000, 25_000_000),
+            'label': 'Rectangle',
+        }
+
+    def draw_curve(self, points, width_mm, kind, layer, group_name='Space-Filling Curve'):
+        self.drawn = (list(points), width_mm, kind, layer)
+        return {'segments': len(points) - 1, 'group': group_name, 'group_error': None}
+
+
 class TestGuiSmoke(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = wx.App(False) if not wx.GetApp() else None
 
+    def setUp(self):
+        set_language('en')
+
+    def tearDown(self):
+        set_language('en')
+
     def test_dialog_construction_and_events(self):
         dlg = SpaceFillingCurveDialog(None, FakeSession())
         try:
-            self.assertEqual(dlg.GetTitle(), 'Space-Filling Curve')
+            self.assertEqual(dlg.GetTitle(), f'Space-Filling Curve v{PLUGIN_VERSION}')
+            self.assertEqual(dlg.version_text.GetLabel(), f'v{PLUGIN_VERSION}')
             self.assertEqual(dlg.layer_combo.GetCount(), 3)
             self.assertEqual(dlg.layer_combo.GetStringSelection(), 'F.Cu')
             self.assertFalse(dlg.height_spin.IsEnabled())
@@ -37,6 +64,8 @@ class TestGuiSmoke(unittest.TestCase):
             dlg.corner_spin.SetValue(0.5)
             self.assertAlmostEqual(dlg.corner_spin.GetValue(), 0.5)
             self.assertTrue(dlg.shape_bitmap.GetBitmap().IsOk())
+            self.assertTrue(dlg.auto_button.IsEnabled())
+            self.assertIn('Selection', dlg.auto_button.GetLabel())
 
             dlg.shape_combo.SetSelection(2)
             dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
@@ -49,6 +78,80 @@ class TestGuiSmoke(unittest.TestCase):
             dlg.shape_combo.SetSelection(0)
             dlg.OnShapeChanged(wx.CommandEvent(wx.wxEVT_COMBOBOX))
             self.assertFalse(dlg.height_spin.IsEnabled())
+        finally:
+            dlg.Destroy()
+
+    def test_apply_selection_region(self):
+        dlg = SpaceFillingCurveDialog(None, FakeSession())
+        try:
+            region = {
+                'shape': 2,
+                'size_nm': 40_000_000,
+                'height_nm': 20_000_000,
+                'bbox': (10_000_000, 5_000_000, 50_000_000, 25_000_000),
+                'label': 'Rectangle',
+            }
+            dlg._apply_region(region)
+            self.assertEqual(dlg.shape_combo.GetSelection(), 2)
+            self.assertAlmostEqual(dlg.size_spin.GetValue(), 40.0, places=3)
+            self.assertAlmostEqual(dlg.height_spin.GetValue(), 20.0, places=3)
+            self.assertTrue(dlg.height_spin.IsEnabled())
+            self.assertEqual(dlg._fit_bbox, region['bbox'])
+            self.assertTrue(dlg._fit_matches())
+
+            points = dlg._region_points(region, {
+                'curve_type': 0, 'order': 3, 'corner_radius_nm': 0})
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            self.assertEqual((min(xs), min(ys), max(xs), max(ys)), region['bbox'])
+
+            # Editing size manually drops the fitted region on OK.
+            dlg.size_spin.SetValue(60.0)
+            self.assertFalse(dlg._fit_matches())
+        finally:
+            dlg.Destroy()
+
+    def test_chinese_language_dialog(self):
+        set_language('zh')
+        dlg = SpaceFillingCurveDialog(None, FakeSession())
+        try:
+            self.assertEqual(dlg.GetTitle(), f'空间填充曲线 v{PLUGIN_VERSION}')
+            self.assertEqual(dlg.auto_button.GetLabel(), '从选区生成')
+            self.assertEqual(dlg.shape_combo.GetString(0), '方形')
+            self.assertEqual(dlg.shape_combo.GetString(1), '圆形')
+            self.assertEqual(dlg.shape_combo.GetString(2), '矩形')
+            self.assertEqual(dlg.curve_combo.GetString(0), '走线')
+            self.assertEqual(dlg.status_text.GetLabel(), '就绪')
+        finally:
+            dlg.Destroy()
+
+    def test_auto_flow_generates_inside_selection(self):
+        session = AutoFakeSession()
+        dlg = SpaceFillingCurveDialog(None, session)
+        try:
+            captured = []
+            original = wx.CallAfter
+            wx.CallAfter = lambda fn, *a, **k: captured.append((fn, a, k))
+            try:
+                params = {'curve_type': 0, 'width_mm': 0.5, 'order': 3,
+                          'corner_radius_nm': 0, 'kind': 0, 'layer': 3}
+                dlg._run_auto(params)
+            finally:
+                wx.CallAfter = original
+            self.assertEqual(len(captured), 1)
+            fn, args, kwargs = captured[0]
+            fn(*args, **kwargs)
+
+            points, width_mm, kind, layer = session.drawn
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            self.assertEqual((min(xs), min(ys), max(xs), max(ys)),
+                             (10_000_000, 5_000_000, 50_000_000, 25_000_000))
+            self.assertEqual(dlg.shape_combo.GetSelection(), 2)
+            self.assertAlmostEqual(dlg.size_spin.GetValue(), 40.0, places=3)
+            self.assertAlmostEqual(dlg.height_spin.GetValue(), 20.0, places=3)
+            self.assertIn(str(len(points) - 1), dlg.status_text.GetLabel())
+            self.assertTrue(dlg.auto_button.IsEnabled())
         finally:
             dlg.Destroy()
 

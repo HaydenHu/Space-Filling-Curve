@@ -8,10 +8,12 @@ import traceback
 import wx
 
 import space_filling_curve_geom as geom
-from space_filling_curve_ipc import NM_PER_MM
+from space_filling_curve_i18n import t
+from space_filling_curve_ipc import NM_PER_MM, PLUGIN_VERSION
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMAGES_DIR = os.path.join(HERE, 'images')
+SHAPE_KEYS = ('shape.square', 'shape.circle', 'shape.rectangle')
 
 
 def _find_icon() -> str | None:
@@ -27,11 +29,13 @@ def _find_icon() -> str | None:
 
 class SpaceFillingCurveDialog(wx.Dialog):
     def __init__(self, parent, session):
-        super().__init__(parent, title='Space-Filling Curve',
+        super().__init__(parent, title=f"{t('app.title')} v{PLUGIN_VERSION}",
                          style=wx.CAPTION | wx.CLOSE_BOX | wx.DEFAULT_DIALOG_STYLE
                                | wx.RESIZE_BORDER | wx.MAXIMIZE_BOX)
         self.session = session
         self._busy = False
+        self._fit_bbox = None
+        self._fit_state = None
         icon = _find_icon()
         if icon:
             self.SetIcon(wx.Icon(icon, wx.BITMAP_TYPE_PNG))
@@ -50,67 +54,82 @@ class SpaceFillingCurveDialog(wx.Dialog):
             gs.Add(ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL | wx.EXPAND, 6)
 
         self.order_spin = wx.SpinCtrl(self, value='3', min=1, max=10)
-        _add_row('Order:', self.order_spin)
+        _add_row(t('label.order'), self.order_spin)
 
         self.width_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=100, initial=1.0, inc=0.1)
-        _add_row('Width (mm):', self.width_spin)
+        _add_row(t('label.width'), self.width_spin)
 
         self.corner_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=100, initial=0.0, inc=0.1)
-        self.corner_spin.SetToolTip(
-            'Fillet radius for every turn of the curve (0 = sharp corners).')
-        _add_row('Corner radius (mm):', self.corner_spin)
+        self.corner_spin.SetToolTip(t('tooltip.corner'))
+        _add_row(t('label.corner'), self.corner_spin)
 
         self.size_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=1000, initial=100.0, inc=1.0)
-        _add_row('Size (mm):', self.size_spin)
+        _add_row(t('label.size'), self.size_spin)
 
         self.height_spin = wx.SpinCtrlDouble(
             self, value='', min=0, max=1000, initial=100.0, inc=1.0)
         self.height_spin.Enable(False)
-        _add_row('Height (mm):', self.height_spin)
+        _add_row(t('label.height'), self.height_spin)
 
         self.shape_combo = wx.ComboBox(
-            self, choices=['Square', 'Circle', 'Rectangle'], style=wx.CB_READONLY)
+            self, choices=[t('shape.square'), t('shape.circle'),
+                           t('shape.rectangle')],
+            style=wx.CB_READONLY)
         self.shape_combo.SetSelection(0)
-        _add_row('Shape:', self.shape_combo)
+        _add_row(t('label.shape'), self.shape_combo)
 
         self.type_combo = wx.ComboBox(
-            self, choices=['Hilbert', 'Moore', 'Peano'], style=wx.CB_READONLY)
+            self, choices=[t('curve.hilbert'), t('curve.moore'),
+                           t('curve.peano')],
+            style=wx.CB_READONLY)
         self.type_combo.SetSelection(0)
-        _add_row('Type:', self.type_combo)
+        _add_row(t('label.type'), self.type_combo)
 
         self.curve_combo = wx.ComboBox(
-            self, choices=['Track', 'Line'], style=wx.CB_READONLY)
+            self, choices=[t('kind.track'), t('kind.line')],
+            style=wx.CB_READONLY)
         self.curve_combo.SetSelection(0)
-        _add_row('Curve:', self.curve_combo)
+        _add_row(t('label.curve'), self.curve_combo)
 
         self.layer_combo = wx.ComboBox(self, choices=[], style=wx.CB_READONLY)
         for _, name in session.layer_choices():
             self.layer_combo.Append(name)
         if self.layer_combo.GetCount() > 0:
             self.layer_combo.SetSelection(0)
-        _add_row('Layer:', self.layer_combo)
+        _add_row(t('label.layer'), self.layer_combo)
 
         content.Add(gs, 1, wx.ALL | wx.EXPAND, 5)
         self.shape_bitmap = wx.StaticBitmap(self, bitmap=self._preview_bitmap(0, 0))
         content.Add(self.shape_bitmap, 1, wx.ALL | wx.EXPAND, 5)
         main_sizer.Add(content, 1, wx.ALL | wx.EXPAND, 5)
 
-        self.status_text = wx.StaticText(self, label='Ready')
-        main_sizer.Add(self.status_text, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        status_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.status_text = wx.StaticText(self, label=t('status.ready'))
+        self.version_text = wx.StaticText(self, label=f'v{PLUGIN_VERSION}')
+        status_row.Add(self.status_text, 1, wx.ALIGN_CENTER_VERTICAL)
+        status_row.Add(self.version_text, 0,
+                       wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 12)
+        main_sizer.Add(status_row, 0,
+                       wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+
+        self.auto_button = wx.Button(self, label=t('button.from_selection'))
+        self.auto_button.SetToolTip(t('tooltip.auto'))
+        main_sizer.Add(self.auto_button, 0,
+                       wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
 
         button_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        self.cancel_button = wx.Button(self, wx.ID_CANCEL, 'Cancel')
-        self.ok_button = wx.Button(self, wx.ID_OK, 'OK')
+        self.cancel_button = wx.Button(self, wx.ID_CANCEL, t('button.cancel'))
+        self.ok_button = wx.Button(self, wx.ID_OK, t('button.ok'))
         button_sizer.Add(self.cancel_button, 1, wx.ALL | wx.EXPAND, 5)
         button_sizer.Add(self.ok_button, 1, wx.ALL | wx.EXPAND, 5)
         main_sizer.Add(button_sizer, 0, wx.ALL | wx.EXPAND, 5)
 
         self.SetSizer(main_sizer)
         self.Fit()
-        self.SetMinSize(wx.Size(460, 500))
+        self.SetMinSize(wx.Size(460, 540))
         self.Layout()
 
         self.order_spin.Bind(wx.EVT_TEXT, self.OnOrderChanged)
@@ -121,6 +140,7 @@ class SpaceFillingCurveDialog(wx.Dialog):
         self.type_combo.Bind(wx.EVT_COMBOBOX, self.OnTypeChanged)
         self.curve_combo.Bind(wx.EVT_COMBOBOX, self.OnCurveChanged)
         self.ok_button.Bind(wx.EVT_BUTTON, self.OnOK)
+        self.auto_button.Bind(wx.EVT_BUTTON, self.OnAutoSelection)
         self.cancel_button.Bind(wx.EVT_BUTTON, self.OnCancel)
 
     @staticmethod
@@ -167,6 +187,104 @@ class SpaceFillingCurveDialog(wx.Dialog):
     def OnCancel(self, event):
         self.EndModal(wx.ID_CANCEL)
 
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.ok_button.Enable(not busy)
+        self.auto_button.Enable(not busy)
+
+    def _fit_matches(self) -> bool:
+        if self._fit_bbox is None or self._fit_state is None:
+            return False
+        shape, size_mm, height_mm = self._fit_state
+        return (self.shape_combo.GetSelection() == shape
+                and abs(self.size_spin.GetValue() - size_mm) < 1e-6
+                and abs(self.height_spin.GetValue() - height_mm) < 1e-6)
+
+    def _apply_region(self, region: dict) -> None:
+        shape = region['shape']
+        min_x, min_y, max_x, max_y = region['bbox']
+        width_mm = (max_x - min_x) / NM_PER_MM
+        height_mm = (max_y - min_y) / NM_PER_MM
+        if shape == 2:
+            size_mm, height_value = width_mm, height_mm
+        else:
+            size_mm = height_value = (width_mm + height_mm) / 2.0
+        self.shape_combo.SetSelection(shape)
+        self.size_spin.SetValue(min(size_mm, self.size_spin.GetMax()))
+        self.height_spin.SetValue(min(height_value, self.height_spin.GetMax()))
+        self.height_spin.Enable(shape == 2)
+        self.set_curve_image(shape, self.type_combo.GetSelection())
+        self._fit_bbox = tuple(region['bbox'])
+        self._fit_state = (shape, self.size_spin.GetValue(),
+                           self.height_spin.GetValue())
+        self.Layout()
+
+    @staticmethod
+    def _region_points(region: dict, params: dict) -> list[tuple[int, int]]:
+        return geom.SpaceFillingCurveMethods.generate_points(
+            params['curve_type'], region['shape'], region['size_nm'],
+            region['height_nm'], params['order'],
+            corner_radius_nm=params['corner_radius_nm'],
+            fit_bbox_nm=region['bbox'])
+
+    def OnAutoSelection(self, event):
+        if self._busy:
+            return
+        width_mm = self.width_spin.GetValue()
+        if width_mm <= 0:
+            wx.MessageBox(t('warn.width'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
+            return
+        layer_index = self.layer_combo.GetSelection()
+        layers = self.session.layer_choices()
+        if layer_index < 0 or layer_index >= len(layers):
+            wx.MessageBox(t('warn.layer'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
+            return
+        params = dict(
+            curve_type=self.type_combo.GetSelection(),
+            width_mm=width_mm,
+            order=self.order_spin.GetValue(),
+            corner_radius_nm=max(
+                0, int(round(self.corner_spin.GetValue() * NM_PER_MM))),
+            kind=self.curve_combo.GetSelection(),
+            layer=layers[layer_index][0],
+        )
+        self._set_busy(True)
+        self.status_text.SetLabel(t('status.reading_selection'))
+        worker = threading.Thread(target=self._run_auto, args=(params,),
+                                  daemon=True)
+        worker.start()
+
+    def _run_auto(self, params: dict) -> None:
+        try:
+            region = self.session.selected_region()
+            points = self._region_points(region, params)
+            result = self.session.draw_curve(
+                points, params['width_mm'], params['kind'], params['layer'])
+            wx.CallAfter(self._auto_done, region, result, None)
+        except ValueError as exc:
+            wx.CallAfter(self._auto_done, None, None, str(exc))
+        except Exception:
+            wx.CallAfter(self._auto_done, None, None, traceback.format_exc())
+
+    def _auto_done(self, region, result, error) -> None:
+        self._set_busy(False)
+        if error:
+            self.status_text.SetLabel(t('status.selection_failed'))
+            is_traceback = '\n' in error
+            wx.MessageBox(error, t('app.title'),
+                          wx.OK | (wx.ICON_ERROR if is_traceback
+                                   else wx.ICON_WARNING))
+            return
+        self._apply_region(region)
+        shape_name = t(SHAPE_KEYS[region['shape']])
+        msg = t('status.created_in', segments=result['segments'],
+                shape=shape_name)
+        if result.get('group_error'):
+            msg += '\n' + t('status.group_skipped', error=result['group_error'])
+        self.status_text.SetLabel(msg)
+
     def OnOK(self, event):
         if self._busy:
             return
@@ -176,16 +294,20 @@ class SpaceFillingCurveDialog(wx.Dialog):
         size_mm = self.size_spin.GetValue()
         height_mm = self.height_spin.GetValue()
         if size_mm <= 0 or width_mm <= 0:
-            wx.MessageBox('Size and Width must be greater than 0.',
-                          'Space-Filling Curve', wx.OK | wx.ICON_WARNING)
+            wx.MessageBox(t('warn.size_width'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
             return
         layer_index = self.layer_combo.GetSelection()
         layers = self.session.layer_choices()
         if layer_index < 0 or layer_index >= len(layers):
-            wx.MessageBox('Please select a PCB layer.',
-                          'Space-Filling Curve', wx.OK | wx.ICON_WARNING)
+            wx.MessageBox(t('warn.layer'),
+                          t('app.title'), wx.OK | wx.ICON_WARNING)
             return
         layer = layers[layer_index][0]
+        fit_bbox = self._fit_bbox if self._fit_matches() else None
+        if fit_bbox is None:
+            self._fit_bbox = None
+            self._fit_state = None
         params = dict(
             curve_type=self.type_combo.GetSelection(),
             shape=self.shape_combo.GetSelection(),
@@ -196,10 +318,10 @@ class SpaceFillingCurveDialog(wx.Dialog):
             corner_radius_nm=max(0, int(round(corner_mm * NM_PER_MM))),
             kind=self.curve_combo.GetSelection(),
             layer=layer,
+            fit_bbox_nm=fit_bbox,
         )
-        self._busy = True
-        self.ok_button.Enable(False)
-        self.status_text.SetLabel('Generating curve...')
+        self._set_busy(True)
+        self.status_text.SetLabel(t('status.generating'))
         worker = threading.Thread(target=self._run, args=(params,), daemon=True)
         worker.start()
 
@@ -208,7 +330,8 @@ class SpaceFillingCurveDialog(wx.Dialog):
             points = geom.SpaceFillingCurveMethods.generate_points(
                 params['curve_type'], params['shape'],
                 params['size_nm'], params['height_nm'], params['order'],
-                corner_radius_nm=params['corner_radius_nm'])
+                corner_radius_nm=params['corner_radius_nm'],
+                fit_bbox_nm=params.get('fit_bbox_nm'))
             result = self.session.draw_curve(
                 points, params['width_mm'], params['kind'], params['layer'])
             wx.CallAfter(self._done, result, None)
@@ -216,13 +339,12 @@ class SpaceFillingCurveDialog(wx.Dialog):
             wx.CallAfter(self._done, None, traceback.format_exc())
 
     def _done(self, result, error) -> None:
-        self._busy = False
-        self.ok_button.Enable(True)
+        self._set_busy(False)
         if error:
-            self.status_text.SetLabel('Failed')
-            wx.MessageBox(error, 'Space-Filling Curve', wx.OK | wx.ICON_ERROR)
+            self.status_text.SetLabel(t('status.failed'))
+            wx.MessageBox(error, t('app.title'), wx.OK | wx.ICON_ERROR)
             return
-        msg = f"Created {result['segments']} segments on the PCB."
+        msg = t('status.created', segments=result['segments'])
         if result.get('group_error'):
-            msg += f"\n(Grouping skipped: {result['group_error']})"
+            msg += '\n' + t('status.group_skipped', error=result['group_error'])
         self.status_text.SetLabel(msg)

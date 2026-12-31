@@ -1,0 +1,169 @@
+"""Minimal i18n helper for the Space-Filling Curve plugin.
+
+The active language follows the system language automatically (Simplified
+Chinese when the system is Chinese, English otherwise).  Tests or callers
+may override it with :func:`set_language`.
+"""
+from __future__ import annotations
+
+import locale
+import os
+
+DEFAULT_LANGUAGE = 'en'
+LANGUAGES = ('en', 'zh')
+
+_STRINGS: dict[str, dict[str, str]] = {
+    'en': {
+        'app.title': 'Space-Filling Curve',
+        'label.order': 'Order:',
+        'label.width': 'Width (mm):',
+        'label.corner': 'Corner radius (mm):',
+        'label.size': 'Size (mm):',
+        'label.height': 'Height (mm):',
+        'label.shape': 'Shape:',
+        'label.type': 'Type:',
+        'label.curve': 'Curve:',
+        'label.layer': 'Layer:',
+        'tooltip.corner': 'Fillet radius for every turn of the curve (0 = sharp corners).',
+        'tooltip.auto': ('Generate a curve fitted to the selected board outline or '
+                         'shape on the PCB (Edge.Cuts lines, rectangle, circle, '
+                         'polygon or zone).'),
+        'button.from_selection': 'From Selection',
+        'button.ok': 'OK',
+        'button.cancel': 'Cancel',
+        'shape.square': 'Square',
+        'shape.circle': 'Circle',
+        'shape.rectangle': 'Rectangle',
+        'curve.hilbert': 'Hilbert',
+        'curve.moore': 'Moore',
+        'curve.peano': 'Peano',
+        'kind.track': 'Track',
+        'kind.line': 'Line',
+        'status.ready': 'Ready',
+        'status.generating': 'Generating curve...',
+        'status.reading_selection': 'Reading selection...',
+        'status.failed': 'Failed',
+        'status.selection_failed': 'Selection failed',
+        'status.created': 'Created {segments} segments on the PCB.',
+        'status.created_in': 'Created {segments} segments inside the selected {shape}.',
+        'status.group_skipped': '(Grouping skipped: {error})',
+        'warn.size_width': 'Size and Width must be greater than 0.',
+        'warn.width': 'Width must be greater than 0.',
+        'warn.layer': 'Please select a PCB layer.',
+        'error.no_selection': ('No board outline or shape is selected. Select the '
+                               'board outline (Edge.Cuts) or a graphic shape/zone '
+                               'on the PCB, then click From Selection.'),
+        'error.invalid_size': 'The selected object has an invalid size and cannot be filled with a curve.',
+        'error.too_few_points': 'Not enough curve points to create any segments.',
+    },
+    'zh': {
+        'app.title': '空间填充曲线',
+        'label.order': '阶数：',
+        'label.width': '线宽 (mm)：',
+        'label.corner': '圆角半径 (mm)：',
+        'label.size': '尺寸 (mm)：',
+        'label.height': '高度 (mm)：',
+        'label.shape': '外形：',
+        'label.type': '曲线类型：',
+        'label.curve': '输出：',
+        'label.layer': '图层：',
+        'tooltip.corner': '每个转角的圆角半径（0 表示直角）。',
+        'tooltip.auto': ('根据 PCB 中选中的板框或形状自动拟合生成曲线'
+                         '（板框线、矩形、圆、多边形或铺铜区）。'),
+        'button.from_selection': '从选区生成',
+        'button.ok': '确定',
+        'button.cancel': '取消',
+        'shape.square': '方形',
+        'shape.circle': '圆形',
+        'shape.rectangle': '矩形',
+        'curve.hilbert': 'Hilbert',
+        'curve.moore': 'Moore',
+        'curve.peano': 'Peano',
+        'kind.track': '走线',
+        'kind.line': '图形线',
+        'status.ready': '就绪',
+        'status.generating': '正在生成曲线...',
+        'status.reading_selection': '正在读取选区...',
+        'status.failed': '生成失败',
+        'status.selection_failed': '读取选区失败',
+        'status.created': '已在 PCB 上创建 {segments} 段。',
+        'status.created_in': '已在选中的{shape}内创建 {segments} 段。',
+        'status.group_skipped': '（跳过分组：{error}）',
+        'warn.size_width': '尺寸和线宽必须大于 0。',
+        'warn.width': '线宽必须大于 0。',
+        'warn.layer': '请选择一个 PCB 图层。',
+        'error.no_selection': ('没有选中的板框或形状。请先在 PCB 编辑器中选中板框线'
+                               '（Edge.Cuts）或一个图形（矩形、圆、多边形、线条）／'
+                               '铺铜区域，再点击“从选区生成”。'),
+        'error.invalid_size': '选中对象的尺寸无效，无法生成曲线。',
+        'error.too_few_points': '曲线点数不足，无法生成线段。',
+    },
+}
+
+_state = {'lang': DEFAULT_LANGUAGE, 'detected': False}
+
+
+def _normalize(lang: str | None) -> str:
+    lang = (lang or '').lower().replace('-', '_')
+    if lang.startswith('zh'):
+        return 'zh'
+    if lang in LANGUAGES:
+        return lang
+    return DEFAULT_LANGUAGE
+
+
+def detect_language() -> str:
+    """Return 'zh' or 'en' based on the operating system language."""
+    try:
+        import wx
+        wx_lang = wx.Locale.GetSystemLanguage()
+        zh_ids = {
+            getattr(wx, name) for name in (
+                'LANGUAGE_CHINESE', 'LANGUAGE_CHINESE_SIMPLIFIED',
+                'LANGUAGE_CHINESE_TRADITIONAL', 'LANGUAGE_CHINESE_HONGKONG',
+                'LANGUAGE_CHINESE_MACAU', 'LANGUAGE_CHINESE_SINGAPORE',
+                'LANGUAGE_CHINESE_TAIWAN') if hasattr(wx, name)
+        }
+        if wx_lang in zh_ids:
+            return 'zh'
+        if wx_lang != getattr(wx, 'LANGUAGE_UNKNOWN', None):
+            return 'en'
+    except Exception:
+        pass
+    env = ' '.join(filter(None, (
+        os.environ.get('LC_ALL'), os.environ.get('LC_MESSAGES'),
+        os.environ.get('LANG'), os.environ.get('LANGUAGE')))).lower()
+    if env.startswith('zh') or 'zh_' in env:
+        return 'zh'
+    try:
+        loc = locale.getlocale()[0] or ''
+        if loc.lower().startswith('zh'):
+            return 'zh'
+    except Exception:
+        pass
+    return DEFAULT_LANGUAGE
+
+
+def get_language() -> str:
+    if not _state['detected']:
+        set_language(detect_language())
+    return _state['lang']
+
+
+def set_language(lang: str | None) -> str:
+    _state['lang'] = _normalize(lang)
+    _state['detected'] = True
+    return _state['lang']
+
+
+def t(key: str, **kwargs) -> str:
+    lang = _state['lang'] if _state['detected'] else get_language()
+    text = _STRINGS.get(lang, {}).get(key)
+    if text is None:
+        text = _STRINGS[DEFAULT_LANGUAGE].get(key, key)
+    if kwargs:
+        try:
+            return text.format(**kwargs)
+        except Exception:
+            return text
+    return text

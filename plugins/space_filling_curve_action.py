@@ -51,8 +51,8 @@ def _kipy_available() -> bool:
 
 from kipy_bootstrap import ensure as _ensure_kipy11
 
-_PLUGIN_MODULES = ('space_filling_curve_geom', 'space_filling_curve_ipc',
-                   'space_filling_curve_gui')
+_PLUGIN_MODULES = ('space_filling_curve_i18n', 'space_filling_curve_geom',
+                   'space_filling_curve_ipc', 'space_filling_curve_gui')
 
 
 def _reload_plugin_modules() -> None:

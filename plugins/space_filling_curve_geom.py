@@ -171,12 +171,16 @@ class SpaceFillingCurveMethods:
     @classmethod
     def generate_points(cls, curve_type: int, shape: int,
                         size_nm: int, height_nm: int,
-                        order: int, corner_radius_nm: int = 0) -> list[Point]:
+                        order: int, corner_radius_nm: int = 0,
+                        fit_bbox_nm: tuple[int, int, int, int] | None = None) -> list[Point]:
         """Return rounded nanometre coordinates for the requested curve.
 
         curve_type:       0=Hilbert, 1=Moore, 2=Peano
         shape:            0=Square, 1=Circle, 2=Rectangle
         corner_radius_nm: desired fillet radius at every turn (0 = sharp)
+        fit_bbox_nm:      optional (min_x, min_y, max_x, max_y) target region;
+                          when given, the generated curve is rescaled so its
+                          bounding box matches this region exactly
         """
         if size_nm <= 0 or order < 1:
             return []
@@ -194,6 +198,8 @@ class SpaceFillingCurveMethods:
         elif shape == 2:
             height = height_nm if height_nm > 0 else size_nm
             raw = [(xi, yi * height / size_nm) for xi, yi in raw]
+        if fit_bbox_nm is not None:
+            raw = cls.fit_to_bbox(raw, fit_bbox_nm)
 
         pts: list[Point] = [(int(round(x)), int(round(y))) for x, y in raw]
         # Remove zero-length segments produced by rounding / degenerate orders.
@@ -201,6 +207,25 @@ class SpaceFillingCurveMethods:
         if corner_radius_nm and corner_radius_nm > 0:
             pts = cls.deduplicate(cls.round_corners(pts, corner_radius_nm))
         return pts
+
+    @staticmethod
+    def fit_to_bbox(points: Iterable[tuple[float, float]],
+                    bbox_nm: tuple[int, int, int, int]) -> list[tuple[float, float]]:
+        """Rescale and translate points so their bounding box equals bbox_nm."""
+        pts = list(points)
+        if not pts:
+            return []
+        xs, ys = zip(*pts)
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        min_x, min_y, max_x, max_y = bbox_nm
+        span_x = x1 - x0
+        span_y = y1 - y0
+        if span_x <= 0 or span_y <= 0:
+            return [(float(min_x), float(min_y))]
+        sx = (max_x - min_x) / span_x
+        sy = (max_y - min_y) / span_y
+        return [(min_x + (x - x0) * sx, min_y + (y - y0) * sy) for x, y in pts]
 
     # ------------------------------------------------------------------
     # Optional corner rounding (fillet every sharp turn of the polyline)
